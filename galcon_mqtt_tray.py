@@ -25,8 +25,7 @@ from galcon_mqtt import (
     load_mqtt_config,
 )
 
-ROOT = (Path(sys.executable).parent if getattr(sys, "frozen", False)
-    else Path(__file__).parent)
+ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 ICON_PATH = ROOT / "galcon.ico"
 STARTUP_VALUE = "GalconGL6100MqttTray"
 STARTUP_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -39,8 +38,9 @@ def legacy_startup_shortcuts():
     for env_name in ("APPDATA", "PROGRAMDATA"):
         base = os.environ.get(env_name)
         if base:
-            paths.append(Path(base) / "Microsoft" / "Windows" / "Start Menu" /
-                         "Programs" / "Startup" / STARTUP_SHORTCUT_NAME)
+            paths.append(
+                Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / STARTUP_SHORTCUT_NAME
+            )
     return paths
 
 
@@ -64,8 +64,7 @@ def startup_enabled():
 def set_startup_enabled(enabled):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY) as key:
         if enabled:
-            winreg.SetValueEx(key, STARTUP_VALUE, 0, winreg.REG_SZ,
-                              startup_command())
+            winreg.SetValueEx(key, STARTUP_VALUE, 0, winreg.REG_SZ, startup_command())
         else:
             try:
                 winreg.DeleteValue(key, STARTUP_VALUE)
@@ -79,9 +78,11 @@ def set_startup_enabled(enabled):
             except OSError as exc:
                 failures.append(f"{path}: {exc}")
         if failures:
-            raise OSError("Could not remove the legacy Startup shortcut. "
-                          "Install the latest MSI or remove it as an "
-                          "administrator:\n" + "\n".join(failures))
+            raise OSError(
+                "Could not remove the legacy Startup shortcut. "
+                "Install the latest MSI or remove it as an "
+                "administrator:\n" + "\n".join(failures)
+            )
 
 
 def build_args(argv=None):
@@ -103,8 +104,7 @@ def build_args(argv=None):
     parser.add_argument("--idle-grace", type=float)
     parser.add_argument("--ble-connect-timeout", type=float)
     parser.add_argument("--reconnect-delay", type=float)
-    parser.add_argument("--no-initial-refresh", action="store_false",
-                        dest="initial_refresh", default=None)
+    parser.add_argument("--no-initial-refresh", action="store_false", dest="initial_refresh", default=None)
     args = parser.parse_args(argv)
     config = load_mqtt_config()
     for name in vars(args):
@@ -121,22 +121,16 @@ def build_args(argv=None):
     args.http_port = args.http_port if args.http_port is not None else 0
     args.prefix = args.prefix or DEFAULT_PREFIX
     args.scan_time = args.scan_time if args.scan_time is not None else 60.0
-    args.poll_interval = (args.poll_interval
-                          if args.poll_interval is not None
-                          else DEFAULT_POLL_INTERVAL)
+    args.poll_interval = args.poll_interval if args.poll_interval is not None else DEFAULT_POLL_INTERVAL
     args.keep_connected = bool(args.keep_connected)
-    args.idle_grace = (args.idle_grace
-                       if args.idle_grace is not None else DEFAULT_IDLE_GRACE)
-    args.ble_connect_timeout = (args.ble_connect_timeout
-                                if args.ble_connect_timeout is not None
-                                else DEFAULT_BLE_CONNECT_TIMEOUT)
-    args.initial_refresh = (args.initial_refresh
-                            if args.initial_refresh is not None else True)
-    args.reconnect_delay = (args.reconnect_delay
-                            if args.reconnect_delay is not None else 10.0)
+    args.idle_grace = args.idle_grace if args.idle_grace is not None else DEFAULT_IDLE_GRACE
+    args.ble_connect_timeout = (
+        args.ble_connect_timeout if args.ble_connect_timeout is not None else DEFAULT_BLE_CONNECT_TIMEOUT
+    )
+    args.initial_refresh = args.initial_refresh if args.initial_refresh is not None else True
+    args.reconnect_delay = args.reconnect_delay if args.reconnect_delay is not None else 10.0
     if not args.mqtt_host:
-        parser.error("--mqtt-host is required or must be set in "
-                     f"{MQTT_CONFIG_PATH.name}")
+        parser.error(f"--mqtt-host is required or must be set in {MQTT_CONFIG_PATH.name}")
     return args
 
 
@@ -167,8 +161,7 @@ class TrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Show Log...", self.show_log, default=True),
             pystray.MenuItem("Configure MQTT...", self.configure_mqtt),
-            pystray.MenuItem("Start with Windows", self.toggle_startup,
-                             checked=lambda _item: startup_enabled()),
+            pystray.MenuItem("Start with Windows", self.toggle_startup, checked=lambda _item: startup_enabled()),
             pystray.MenuItem("Quit", self.quit),
         )
 
@@ -197,8 +190,7 @@ class TrayApp:
         if not upcoming:
             return "Next: none scheduled"
         next_run, zone, duration = min(upcoming)
-        return (f"Next: Zone {zone} - {next_run:%Y-%m-%d %H:%M} - "
-                f"{duration} min")
+        return f"Next: Zone {zone} - {next_run:%Y-%m-%d %H:%M} - {duration} min"
 
     async def _run_bridge(self):
         self.loop = asyncio.get_running_loop()
@@ -227,15 +219,14 @@ class TrayApp:
                 self._log_focus_requested.set()
                 return
             self._log_window_open = True
-        threading.Thread(target=self._log_window_thread,
-                         name="galcon-log", daemon=True).start()
+        threading.Thread(target=self._log_window_thread, name="galcon-log", daemon=True).start()
 
     def _log_window_thread(self):
         try:
             try:
                 import ctypes
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                    TASKBAR_APP_ID)
+
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(TASKBAR_APP_ID)
             except (AttributeError, OSError):
                 pass
             root = tk.Tk()
@@ -270,12 +261,10 @@ class TrayApp:
             def refresh():
                 nonlocal last_sequence
                 with self._log_lock:
-                    entries = [entry for entry in self._log_entries
-                               if entry[0] > last_sequence]
+                    entries = [entry for entry in self._log_entries if entry[0] > last_sequence]
                 if entries:
                     output.configure(state="normal")
-                    output.insert("end", "".join(f"{line}\n"
-                                                  for _seq, line in entries))
+                    output.insert("end", "".join(f"{line}\n" for _seq, line in entries))
                     output.configure(state="disabled")
                     output.see("end")
                     last_sequence = entries[-1][0]
@@ -313,8 +302,7 @@ class TrayApp:
             self._menu_refresh_timer.cancel()
         self.icon.stop()
         if self.bridge and self.loop:
-            threading.Thread(target=self._stop_bridge,
-                             name="galcon-mqtt-stop", daemon=True).start()
+            threading.Thread(target=self._stop_bridge, name="galcon-mqtt-stop", daemon=True).start()
 
     def _stop_bridge(self):
         try:
@@ -328,8 +316,9 @@ class TrayApp:
         try:
             set_startup_enabled(enabled)
         except OSError as exc:
-            threading.Thread(target=self._show_startup_error, args=(str(exc),),
-                             name="galcon-startup-error", daemon=True).start()
+            threading.Thread(
+                target=self._show_startup_error, args=(str(exc),), name="galcon-startup-error", daemon=True
+            ).start()
         self._refresh_menu()
 
     @staticmethod
@@ -340,8 +329,7 @@ class TrayApp:
         root.destroy()
 
     def configure_mqtt(self, _icon=None, _item=None):
-        threading.Thread(target=self._configuration_thread,
-                         name="galcon-config", daemon=True).start()
+        threading.Thread(target=self._configuration_thread, name="galcon-config", daemon=True).start()
 
     def _configuration_thread(self):
         root = tk.Tk()
@@ -369,32 +357,28 @@ class TrayApp:
         frame.grid(sticky="nsew")
         variables = {}
         for row, (label, key, secret) in enumerate(fields):
-            ttk.Label(frame, text=label).grid(row=row, column=0,
-                                              sticky="w", padx=(0, 12), pady=3)
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=3)
             variable = tk.StringVar(value=str(values.get(key, "")))
             variables[key] = variable
-            ttk.Entry(frame, textvariable=variable, width=34,
-                      show="*" if secret else "").grid(row=row, column=1,
-                                                        sticky="ew", pady=3)
+            ttk.Entry(frame, textvariable=variable, width=34, show="*" if secret else "").grid(
+                row=row, column=1, sticky="ew", pady=3
+            )
         tls_var = tk.BooleanVar(value=bool(values.get("mqtt_tls", False)))
         initial_var = tk.BooleanVar(value=values.get("initial_refresh", True))
         keep_var = tk.BooleanVar(value=bool(values.get("keep_connected", False)))
         row = len(fields)
-        ttk.Checkbutton(frame, text="Use MQTT TLS", variable=tls_var).grid(
-            row=row, column=1, sticky="w", pady=3)
-        ttk.Checkbutton(frame, text="Initial status/program refresh",
-                        variable=initial_var).grid(row=row + 1, column=1,
-                                                   sticky="w", pady=3)
-        ttk.Checkbutton(frame, text="Keep BLE connected between polls",
-                        variable=keep_var).grid(row=row + 2, column=1,
-                                                sticky="w", pady=3)
+        ttk.Checkbutton(frame, text="Use MQTT TLS", variable=tls_var).grid(row=row, column=1, sticky="w", pady=3)
+        ttk.Checkbutton(frame, text="Initial status/program refresh", variable=initial_var).grid(
+            row=row + 1, column=1, sticky="w", pady=3
+        )
+        ttk.Checkbutton(frame, text="Keep BLE connected between polls", variable=keep_var).grid(
+            row=row + 2, column=1, sticky="w", pady=3
+        )
 
         def save():
-            config = {key: variable.get().strip()
-                      for key, variable in variables.items()}
+            config = {key: variable.get().strip() for key, variable in variables.items()}
             try:
-                for key in ("mqtt_port", "http_port", "poll_interval", "idle_grace",
-                            "ble_connect_timeout"):
+                for key in ("mqtt_port", "http_port", "poll_interval", "idle_grace", "ble_connect_timeout"):
                     config[key] = int(config[key])
                 for key in ("scan_time", "mqtt_timeout", "reconnect_delay"):
                     config[key] = float(config[key])
@@ -414,13 +398,11 @@ class TrayApp:
             config["keep_connected"] = keep_var.get()
             try:
                 MQTT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-                MQTT_CONFIG_PATH.write_text(json.dumps(config, indent=2),
-                                            encoding="utf-8")
+                MQTT_CONFIG_PATH.write_text(json.dumps(config, indent=2), encoding="utf-8")
             except OSError as exc:
                 messagebox.showerror("Save failed", str(exc), parent=root)
                 return
-            messagebox.showinfo("Saved", "Configuration saved. Restart the tray "
-                                "app to apply the changes.", parent=root)
+            messagebox.showinfo("Saved", "Configuration saved. Restart the tray app to apply the changes.", parent=root)
             root.destroy()
 
         buttons = ttk.Frame(frame)
@@ -433,8 +415,7 @@ class TrayApp:
         self._stopping = False
         self._menu_refresh_timer = None
         self._menu_refresh_lock = threading.Lock()
-        self._bridge_thread_obj = threading.Thread(
-            target=self._bridge_thread, name="galcon-mqtt", daemon=True)
+        self._bridge_thread_obj = threading.Thread(target=self._bridge_thread, name="galcon-mqtt", daemon=True)
         self._bridge_thread_obj.start()
         self._refresh_menu()
         self.icon.run()

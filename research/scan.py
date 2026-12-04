@@ -3,11 +3,13 @@ from bleak import BleakScanner
 
 NAME_HINT = "gl6100"
 
+
 def detection_callback(device, advertisement_data):
     if NAME_HINT in (device.name or "").lower():
         name = device.name or "Galcon"
         rssi = advertisement_data.rssi
         print(f"[FOUND] {name} ({device.address}) | RSSI: {rssi} dBm")
+
 
 async def monitor_rssi():
     print("Monitoring live RSSI for any GL6100 controller...")
@@ -21,6 +23,7 @@ async def monitor_rssi():
         pass
     finally:
         await scanner.stop()
+
 
 try:
     asyncio.run(monitor_rssi())

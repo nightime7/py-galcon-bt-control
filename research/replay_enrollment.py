@@ -43,9 +43,7 @@ async def enrollment_session(scan_time, pin_timeout):
         print(f"[{ts()}] Enrollment poll: {hexdump(STATUS_POLL)}")
         print("Watch the controller display for a four-digit PIN.")
         try:
-            pin = await asyncio.wait_for(
-                asyncio.to_thread(input, "Enter the displayed PIN: "),
-                timeout=pin_timeout)
+            pin = await asyncio.wait_for(asyncio.to_thread(input, "Enter the displayed PIN: "), timeout=pin_timeout)
         except asyncio.TimeoutError:
             print(f"No PIN entered within {pin_timeout:.0f} seconds.")
             return False
@@ -61,8 +59,7 @@ async def enrollment_session(scan_time, pin_timeout):
 
 
 async def main():
-    parser = argparse.ArgumentParser(
-        description="Replay the observable GL6100 enrollment timing")
+    parser = argparse.ArgumentParser(description="Replay the observable GL6100 enrollment timing")
     parser.add_argument("--scan-time", type=float, default=60.0)
     parser.add_argument("--pin-timeout", type=float, default=30.0)
     args = parser.parse_args()

@@ -40,8 +40,7 @@ for status_byte, expected_zones in SAMPLES.items():
     actual_zones = tuple(zone for zone, _remaining in decoded)
     assert actual_zones == expected_zones, (status_byte, actual_zones)
 
-live_status = bytes.fromhex(
-    "ff0000000000000000085a0e001b2fb71e000027")
+live_status = bytes.fromhex("ff0000000000000000085a0e001b2fb71e000027")
 assert decode_battery_status(live_status) == (3674, 9, 3123, False)
 assert decode_device_status_details(live_status) == {
     "sensor_wet": False,

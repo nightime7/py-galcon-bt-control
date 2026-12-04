@@ -28,15 +28,14 @@ async def run(args):
 
     async with BleakClient(device, timeout=30.0) as client:
         print(f"[{ts()}] Connected without sending the wake command.")
-        print(f"[{ts()}] Sending observed enrollment probe to 20900106: "
-              f"{hexdump(STATUS_POLL)}")
+        print(f"[{ts()}] Sending observed enrollment probe to 20900106: {hexdump(STATUS_POLL)}")
         await client.write_gatt_char(CHAR_POLL, STATUS_POLL, response=True)
 
         print("\nWatch the controller display for a four-digit PIN.")
         try:
             pin = await asyncio.wait_for(
-                asyncio.to_thread(input, "Enter the displayed PIN: "),
-                timeout=args.pin_timeout)
+                asyncio.to_thread(input, "Enter the displayed PIN: "), timeout=args.pin_timeout
+            )
         except asyncio.TimeoutError:
             print(f"No PIN entered within {args.pin_timeout:.0f} seconds.")
             return 1
@@ -49,21 +48,19 @@ async def run(args):
         payload = pin_to_bytes(pin)
         print(f"[{ts()}] Sending PIN to 20900105: {hexdump(payload)}")
         await client.write_gatt_char(CHAR_PIN, payload, response=True)
-        print(f"[{ts()}] PIN submitted. Leave the app/controller state unchanged "
-              "until the enrollment result is known.")
+        print(f"[{ts()}] PIN submitted. Leave the app/controller state unchanged until the enrollment result is known.")
     return 0
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Probe the GL6100 application-level enrollment flow")
+    parser = argparse.ArgumentParser(description="Probe the GL6100 application-level enrollment flow")
     parser.add_argument("--scan-time", type=float, default=60.0)
-    parser.add_argument("--pin-timeout", type=float, default=30.0,
-                        help="Seconds to wait for the displayed PIN")
-    parser.add_argument("--mac", default=None,
-                        help="Optional MAC to disambiguate scans; defaults "
-                             "to the value saved via control_galcon.py "
-                             "--set-mac, if any")
+    parser.add_argument("--pin-timeout", type=float, default=30.0, help="Seconds to wait for the displayed PIN")
+    parser.add_argument(
+        "--mac",
+        default=None,
+        help="Optional MAC to disambiguate scans; defaults to the value saved via control_galcon.py --set-mac, if any",
+    )
     args = parser.parse_args()
     if not args.mac:
         args.mac = load_saved_mac()
