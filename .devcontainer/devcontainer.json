@@ -1,0 +1,31 @@
+{
+    "name": "OpenCode",
+    "dockerComposeFile": "docker-compose.yml",
+    "service": "app",
+    "remoteUser": "vscode",
+    "workspaceFolder": "/workspace",
+    "features": {
+        "ghcr.io/devcontainers/features/git:1": {},
+        "ghcr.io/devcontainers/features/github-cli:1": {},
+        "ghcr.io/jsburckhardt/devcontainer-features/opencode:1": {},
+        "ghcr.io/devcontainer-community/devcontainer-features/astral.sh-uv:1": {
+            "shellautocompletion": true
+        },
+        "ghcr.io/SrzStephen/devcontainer-features/prek:1": {}
+    },
+    "forwardPorts": [
+        "mqtt:9001"
+    ],
+    "containerEnv": {},
+    "postCreateCommand": "prek install && sudo uv pip sync --system requirements.txt",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "monosans.djlint",
+                "ms-python.python",
+                "ms-python.vscode-pylance",
+                "charliermarsh.ruff"
+            ]
+        }
+    }
+}
