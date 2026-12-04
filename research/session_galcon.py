@@ -107,8 +107,7 @@ async def observe(device, seconds, wake_every, do_wake, interval):
         handle = getattr(sender, "handle", sender)
         print(f"[{ts()}] NOTIFY handle=0x{handle:04x}: {hexdump(bytes(data))}")
 
-    async with BleakClient(device, timeout=30.0,
-                           disconnected_callback=on_disconnect) as client:
+    async with BleakClient(device, timeout=30.0, disconnected_callback=on_disconnect) as client:
         print(f"[{ts()}] Connected. Holding link for {seconds:.0f}s.\n")
 
         for key in ("20900101", "20900102"):
@@ -147,8 +146,7 @@ async def observe(device, seconds, wake_every, do_wake, interval):
 
             await asyncio.sleep(interval)
 
-        print(f"\n[{ts()}] Observation window ended. "
-              f"{notify_count} notification(s) seen.")
+        print(f"\n[{ts()}] Observation window ended. {notify_count} notification(s) seen.")
 
     print("\n" + "=" * 70)
     print("FINAL VALUES")
@@ -156,20 +154,15 @@ async def observe(device, seconds, wake_every, do_wake, interval):
     for key in CHARS:
         print(f"  {key} = {hexdump(previous.get(key))}")
     nonzero = [k for k, v in previous.items() if v and any(v)]
-    print(f"\nCharacteristics that ever held non-zero data: "
-          f"{', '.join(nonzero) if nonzero else 'NONE'}")
+    print(f"\nCharacteristics that ever held non-zero data: {', '.join(nonzero) if nonzero else 'NONE'}")
 
 
 async def main():
     parser = argparse.ArgumentParser(description="Observe a Galcon GL6100 session")
-    parser.add_argument("--seconds", type=float, default=90.0,
-                        help="How long to hold the link open")
-    parser.add_argument("--interval", type=float, default=2.0,
-                        help="Seconds between poll rounds")
-    parser.add_argument("--wake-every", type=float, default=15.0,
-                        help="Re-send the wake frame this often")
-    parser.add_argument("--no-wake", action="store_true",
-                        help="Never send the wake frame; pure passive read")
+    parser.add_argument("--seconds", type=float, default=90.0, help="How long to hold the link open")
+    parser.add_argument("--interval", type=float, default=2.0, help="Seconds between poll rounds")
+    parser.add_argument("--wake-every", type=float, default=15.0, help="Re-send the wake frame this often")
+    parser.add_argument("--no-wake", action="store_true", help="Never send the wake frame; pure passive read")
     parser.add_argument("--scan-time", type=float, default=60.0)
     args = parser.parse_args()
 
@@ -179,8 +172,7 @@ async def main():
         return 1
 
     try:
-        await observe(device, args.seconds, args.wake_every,
-                      not args.no_wake, args.interval)
+        await observe(device, args.seconds, args.wake_every, not args.no_wake, args.interval)
     except Exception as exc:  # noqa: BLE001
         print(f"\nSession error: {type(exc).__name__}: {exc}")
         return 1

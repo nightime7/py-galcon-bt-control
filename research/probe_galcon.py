@@ -64,8 +64,7 @@ def hexdump(data: bytes) -> str:
 # ---------------------------------------------------------------- scanning
 
 
-async def scan(seconds: float, name_hints, address=None, show_all=False,
-               quiet=False):
+async def scan(seconds: float, name_hints, address=None, show_all=False, quiet=False):
     """Scan and return {address: (device, advertisement_data)} for candidates."""
     seen = {}
     best_rssi = {}
@@ -94,8 +93,10 @@ async def scan(seconds: float, name_hints, address=None, show_all=False,
         prev_rssi = best_rssi.get(addr)
         if prev_rssi is None or abs(prev_rssi - adv.rssi) >= 5:
             best_rssi[addr] = adv.rssi
-            print(f"\n[{ts()}] {'MATCH' if is_match else 'dev  '} "
-                  f"{name or '<no name>'} ({device.address})  RSSI {adv.rssi} dBm")
+            print(
+                f"\n[{ts()}] {'MATCH' if is_match else 'dev  '} "
+                f"{name or '<no name>'} ({device.address})  RSSI {adv.rssi} dBm"
+            )
             if adv.service_uuids:
                 for u in adv.service_uuids:
                     print(f"          service uuid : {u}")
@@ -108,8 +109,7 @@ async def scan(seconds: float, name_hints, address=None, show_all=False,
             if adv.tx_power is not None:
                 print(f"          tx power     : {adv.tx_power}")
 
-    print(f"[{ts()}] Scanning {seconds:.0f}s "
-          f"({'all devices' if show_all else 'Galcon candidates'})...")
+    print(f"[{ts()}] Scanning {seconds:.0f}s ({'all devices' if show_all else 'Galcon candidates'})...")
     print("      Tip: press a button on the valve to make it advertise.\n")
 
     scanner = BleakScanner(callback)
@@ -132,8 +132,7 @@ async def rssi_meter(name_hints, address=None):
         name = (device.name or adv.local_name or "").strip()
         if address and device.address.upper() != address.upper():
             return
-        if not address and not (name and any(h in name.lower()
-                                             for h in name_hints)):
+        if not address and not (name and any(h in name.lower() for h in name_hints)):
             return
 
         rssi = adv.rssi
@@ -196,11 +195,9 @@ async def enumerate_gatt(client: BleakClient):
             for desc in char.descriptors:
                 try:
                     value = await client.read_gatt_descriptor(desc.handle)
-                    print(f"    [desc] 0x{desc.handle:04x} {desc.uuid} "
-                          f"= {hexdump(bytes(value))}")
+                    print(f"    [desc] 0x{desc.handle:04x} {desc.uuid} = {hexdump(bytes(value))}")
                 except Exception as exc:  # noqa: BLE001
-                    print(f"    [desc] 0x{desc.handle:04x} {desc.uuid} "
-                          f"<read failed: {exc}>")
+                    print(f"    [desc] 0x{desc.handle:04x} {desc.uuid} <read failed: {exc}>")
 
     print("\n" + "=" * 78)
     print("SUMMARY - writable characteristics (candidates for commands)")
@@ -208,13 +205,11 @@ async def enumerate_gatt(client: BleakClient):
     for service in services:
         for char in service.characteristics:
             if "write" in char.properties or "write-without-response" in char.properties:
-                print(f"  {char.uuid}  handle=0x{char.handle:04x}  "
-                      f"[{','.join(char.properties)}]")
+                print(f"  {char.uuid}  handle=0x{char.handle:04x}  [{','.join(char.properties)}]")
 
     print("\nNotify/indicate characteristics (device -> us):")
     for char in notifiables:
-        print(f"  {char.uuid}  handle=0x{char.handle:04x}  "
-              f"[{','.join(char.properties)}]")
+        print(f"  {char.uuid}  handle=0x{char.handle:04x}  [{','.join(char.properties)}]")
 
     return notifiables
 
@@ -232,8 +227,8 @@ async def subscribe_all(client: BleakClient, notifiables):
 
         def make_handler(u, h):
             def handler(_sender, data: bytearray):
-                print(f"[{ts()}] NOTIFY 0x{h:04x} {u}\n"
-                      f"           {hexdump(bytes(data))}")
+                print(f"[{ts()}] NOTIFY 0x{h:04x} {u}\n           {hexdump(bytes(data))}")
+
             return handler
 
         try:
@@ -253,11 +248,9 @@ async def probe(device, listen_seconds: float, do_pair: bool = False):
         print(f"\n[{ts()}] *** DISCONNECTED by peer ***")
         disconnected.set()
 
-    print(f"\n[{ts()}] Connecting to {device.name or '<no name>'} "
-          f"({device.address})...")
+    print(f"\n[{ts()}] Connecting to {device.name or '<no name>'} ({device.address})...")
 
-    async with BleakClient(device, timeout=30.0,
-                           disconnected_callback=on_disconnect) as client:
+    async with BleakClient(device, timeout=30.0, disconnected_callback=on_disconnect) as client:
         print(f"[{ts()}] Connected. MTU = {getattr(client, 'mtu_size', '?')}")
 
         if do_pair:
@@ -288,8 +281,10 @@ async def probe(device, listen_seconds: float, do_pair: bool = False):
             pass
 
         if not disconnected.is_set():
-            print(f"\n[{ts()}] Re-reading all readable characteristics "
-                  f"(diff against the first dump to spot state bytes)...")
+            print(
+                f"\n[{ts()}] Re-reading all readable characteristics "
+                f"(diff against the first dump to spot state bytes)..."
+            )
             for service in client.services:
                 for char in service.characteristics:
                     if "read" in char.properties:
@@ -313,28 +308,24 @@ async def probe(device, listen_seconds: float, do_pair: bool = False):
 
 async def main():
     parser = argparse.ArgumentParser(description="Galcon BLE probe")
-    parser.add_argument("--address", help="Exact BLE address to target "
-                                          "(unreliable: Galcon rotates its address)")
-    parser.add_argument("--name", help="Name substring to match, e.g. the serial "
-                                       "'6a88e810' (case-insensitive)")
-    parser.add_argument("--scan-time", type=float, default=20.0,
-                        help="Seconds to scan (default 20)")
-    parser.add_argument("--listen", type=float, default=90.0,
-                        help="Seconds to listen for notifications (default 90)")
-    parser.add_argument("--scan-only", action="store_true",
-                        help="Only scan and dump advertisements, do not connect")
-    parser.add_argument("--all", action="store_true",
-                        help="Show every BLE device seen, not just Galcon candidates")
-    parser.add_argument("--retries", type=int, default=5,
-                        help="Connection attempts before giving up (default 5)")
-    parser.add_argument("--meter", action="store_true",
-                        help="Live RSSI meter: walk around to find a spot with "
-                             "good signal, then connect. Ctrl+C to stop.")
-    parser.add_argument("--quiet", action="store_true",
-                        help="Suppress the live scan log; print only the summary")
-    parser.add_argument("--pair", action="store_true",
-                        help="Pair/bond with the device after connecting. "
-                             "Needed if all characteristics read as zeros.")
+    parser.add_argument("--address", help="Exact BLE address to target (unreliable: Galcon rotates its address)")
+    parser.add_argument("--name", help="Name substring to match, e.g. the serial '6a88e810' (case-insensitive)")
+    parser.add_argument("--scan-time", type=float, default=20.0, help="Seconds to scan (default 20)")
+    parser.add_argument("--listen", type=float, default=90.0, help="Seconds to listen for notifications (default 90)")
+    parser.add_argument("--scan-only", action="store_true", help="Only scan and dump advertisements, do not connect")
+    parser.add_argument("--all", action="store_true", help="Show every BLE device seen, not just Galcon candidates")
+    parser.add_argument("--retries", type=int, default=5, help="Connection attempts before giving up (default 5)")
+    parser.add_argument(
+        "--meter",
+        action="store_true",
+        help="Live RSSI meter: walk around to find a spot with good signal, then connect. Ctrl+C to stop.",
+    )
+    parser.add_argument("--quiet", action="store_true", help="Suppress the live scan log; print only the summary")
+    parser.add_argument(
+        "--pair",
+        action="store_true",
+        help="Pair/bond with the device after connecting. Needed if all characteristics read as zeros.",
+    )
     args = parser.parse_args()
 
     hints = list(DEFAULT_NAME_HINTS)
@@ -345,8 +336,7 @@ async def main():
         await rssi_meter(hints, args.address)
         return 0
 
-    found = await scan(args.scan_time, hints, args.address, show_all=args.all,
-                       quiet=args.quiet)
+    found = await scan(args.scan_time, hints, args.address, show_all=args.all, quiet=args.quiet)
 
     if not found:
         print("\nNo matching device found.")
@@ -359,8 +349,7 @@ async def main():
     print("\n" + "=" * 78)
     print("SCAN SUMMARY")
     print("=" * 78)
-    for addr, (dev, adv) in sorted(found.items(),
-                                   key=lambda kv: kv[1][1].rssi, reverse=True):
+    for addr, (dev, adv) in sorted(found.items(), key=lambda kv: kv[1][1].rssi, reverse=True):
         name = dev.name or adv.local_name or "<no name>"
         # Random/private addresses start with 4,5,6,7,C,D,E,F in the top bits.
         first = int(addr[:2], 16)
@@ -391,32 +380,30 @@ async def main():
     # Pick the strongest signal.
     device, adv = max(found.values(), key=lambda kv: kv[1].rssi)
     if adv.rssi < -85:
-        print(f"\nWARNING: RSSI {adv.rssi} dBm is very weak. Connections will "
-              f"likely fail during GATT discovery.")
+        print(f"\nWARNING: RSSI {adv.rssi} dBm is very weak. Connections will likely fail during GATT discovery.")
         print("         Run with --meter and move the PC closer to the valve.")
         print("         Aim for better than -75 dBm.")
 
     if len(found) > 1:
-        print(f"\nNOTE: {len(found)} Galcon units found. Targeting "
-              f"'{device.name}'. Use --name <serial> to pick a specific one.")
+        print(
+            f"\nNOTE: {len(found)} Galcon units found. Targeting "
+            f"'{device.name}'. Use --name <serial> to pick a specific one."
+        )
 
     for attempt in range(1, args.retries + 1):
         try:
             await probe(device, args.listen, do_pair=args.pair)
             return 0
         except (BleakError, asyncio.TimeoutError, TimeoutError, OSError) as exc:
-            print(f"\n[{ts()}] Attempt {attempt}/{args.retries} failed: "
-                  f"{type(exc).__name__}: {exc}")
+            print(f"\n[{ts()}] Attempt {attempt}/{args.retries} failed: {type(exc).__name__}: {exc}")
             if attempt < args.retries:
                 print(f"[{ts()}] Re-scanning and retrying in 3s...")
                 await asyncio.sleep(3.0)
                 # Address rotates, so re-resolve the device each attempt.
                 refreshed = await scan(10.0, hints, None)
                 if refreshed:
-                    device, adv = max(refreshed.values(),
-                                      key=lambda kv: kv[1].rssi)
-                    print(f"[{ts()}] Re-acquired at {device.address} "
-                          f"({adv.rssi} dBm)")
+                    device, adv = max(refreshed.values(), key=lambda kv: kv[1].rssi)
+                    print(f"[{ts()}] Re-acquired at {device.address} ({adv.rssi} dBm)")
 
     print("\nAll connection attempts failed. Most likely causes, in order:")
     print("  1. SIGNAL TOO WEAK. This is the #1 cause of a timeout during")

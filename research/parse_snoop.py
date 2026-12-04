@@ -60,12 +60,12 @@ ATT_OPCODES = {
     0x07: "Find By Type Value Response",
     0x08: "Read By Type Request",
     0x09: "Read By Type Response",
-    0x0a: "Read Request",
-    0x0b: "Read Response",
-    0x0c: "Read Blob Request",
-    0x0d: "Read Blob Response",
-    0x0e: "Read Multiple Request",
-    0x0f: "Read Multiple Response",
+    0x0A: "Read Request",
+    0x0B: "Read Response",
+    0x0C: "Read Blob Request",
+    0x0D: "Read Blob Response",
+    0x0E: "Read Multiple Request",
+    0x0F: "Read Multiple Response",
     0x10: "Read by Group Type Request",
     0x11: "Read by Group Type Response",
     0x12: "Write Request",
@@ -74,16 +74,16 @@ ATT_OPCODES = {
     0x17: "Prepare Write Response",
     0x18: "Execute Write Request",
     0x19: "Execute Write Response",
-    0x1b: "Handle Value Notification",
-    0x1d: "Handle Value Indication",
-    0x1e: "Handle Value Confirmation",
+    0x1B: "Handle Value Notification",
+    0x1D: "Handle Value Indication",
+    0x1E: "Handle Value Confirmation",
     0x52: "Write Command",
-    0xd2: "Signed Write Command",
+    0xD2: "Signed Write Command",
 }
 
-WRITE_LIKE = {0x12, 0x52, 0xd2}
-NOTIFY_LIKE = {0x1b, 0x1d}
-READ_RESPONSE_LIKE = {0x0b, 0x0d}
+WRITE_LIKE = {0x12, 0x52, 0xD2}
+NOTIFY_LIKE = {0x1B, 0x1D}
+READ_RESPONSE_LIKE = {0x0B, 0x0D}
 
 
 def hexdump(data: bytes) -> str:
@@ -105,8 +105,7 @@ def iter_records(path):
             rec_header = f.read(24)
             if len(rec_header) < 24:
                 break
-            orig_len, incl_len, flags, drops, ts64 = struct.unpack(
-                ">IIIIq", rec_header)
+            orig_len, incl_len, flags, drops, ts64 = struct.unpack(">IIIIq", rec_header)
             data = f.read(incl_len)
             if len(data) < incl_len:
                 break
@@ -158,15 +157,15 @@ def parse_acl_l2cap(data: bytes):
         return None
     # ACL header: handle+flags (2 bytes LE), data total length (2 bytes LE)
     handle_flags, acl_len = struct.unpack_from("<HH", body, 0)
-    l2cap = body[4:4 + acl_len]
+    l2cap = body[4 : 4 + acl_len]
     if len(l2cap) < 4:
         return None
     # L2CAP header: length (2 bytes LE), channel id (2 bytes LE)
     l2_len, cid = struct.unpack_from("<HH", l2cap, 0)
     if len(l2cap) < 4 + l2_len:
         return None
-    att = l2cap[4:4 + l2_len]
-    return handle_flags & 0x0fff, cid, att
+    att = l2cap[4 : 4 + l2_len]
+    return handle_flags & 0x0FFF, cid, att
 
 
 def parse_le_advertising(data: bytes):
@@ -178,7 +177,7 @@ def parse_le_advertising(data: bytes):
     if len(payload) < 2:
         return []
     subevent, report_count = payload[:2]
-    if subevent not in (0x02, 0x0d):
+    if subevent not in (0x02, 0x0D):
         return []
 
     reports = []
@@ -188,7 +187,7 @@ def parse_le_advertising(data: bytes):
             if len(payload) < offset + 11:
                 break
             event_type = payload[offset]
-            address = payload[offset + 2:offset + 8]
+            address = payload[offset + 2 : offset + 8]
             data_length = payload[offset + 8]
             data_start = offset + 9
             data_end = data_start + data_length
@@ -199,8 +198,8 @@ def parse_le_advertising(data: bytes):
         else:
             if len(payload) < offset + 26:
                 break
-            event_type = int.from_bytes(payload[offset:offset + 2], "little")
-            address = payload[offset + 3:offset + 9]
+            event_type = int.from_bytes(payload[offset : offset + 2], "little")
+            address = payload[offset + 3 : offset + 9]
             data_length = payload[offset + 23]
             data_start = offset + 24
             data_end = data_start + data_length
@@ -212,18 +211,13 @@ def parse_le_advertising(data: bytes):
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Extract ATT traffic from a btsnoop_hci.log")
+    parser = argparse.ArgumentParser(description="Extract ATT traffic from a btsnoop_hci.log")
     parser.add_argument("path", help="Path to btsnoop_hci.log")
     parser.add_argument("--handle", help="Filter to this ATT handle, e.g. 0x000d")
-    parser.add_argument("--all-att", action="store_true",
-                        help="Show every ATT PDU, not just writes/notifies")
-    parser.add_argument("--all-l2cap", action="store_true",
-                        help="Show non-ATT L2CAP packets, including SMP")
-    parser.add_argument("--hci-events", action="store_true",
-                        help="Show HCI event packets, including LE events")
-    parser.add_argument("--advertising", action="store_true",
-                        help="Show decoded LE advertising reports")
+    parser.add_argument("--all-att", action="store_true", help="Show every ATT PDU, not just writes/notifies")
+    parser.add_argument("--all-l2cap", action="store_true", help="Show non-ATT L2CAP packets, including SMP")
+    parser.add_argument("--hci-events", action="store_true", help="Show HCI event packets, including LE events")
+    parser.add_argument("--advertising", action="store_true", help="Show decoded LE advertising reports")
     args = parser.parse_args()
 
     handle_filter = int(args.handle, 0) if args.handle else None
@@ -236,10 +230,8 @@ def main():
             event_code = data[1] if len(data) > 1 else None
             payload = data[3:] if len(data) > 2 else b""
             ts_s = timestamp.strftime("%H:%M:%S.%f")[:-3]
-            event_s = (f"0x{event_code:02x}" if event_code is not None
-                       else "<none>")
-            print(f"[{ts_s}] {direction} HCI event {event_s:<6} "
-                  f"{hexdump(payload)}")
+            event_s = f"0x{event_code:02x}" if event_code is not None else "<none>"
+            print(f"[{ts_s}] {direction} HCI event {event_s:<6} {hexdump(payload)}")
             shown += 1
             continue
 
@@ -247,9 +239,11 @@ def main():
             for event_type, address, payload in parse_le_advertising(data):
                 ts_s = timestamp.strftime("%H:%M:%S.%f")[:-3]
                 address_s = ":".join(f"{b:02x}" for b in address)
-                print(f"[{ts_s}] {direction} LE advertising "
-                      f"event=0x{event_type:04x} address={address_s} "
-                      f"{hexdump(payload)}")
+                print(
+                    f"[{ts_s}] {direction} LE advertising "
+                    f"event=0x{event_type:04x} address={address_s} "
+                    f"{hexdump(payload)}"
+                )
                 shown += 1
             if parse_le_advertising(data):
                 continue
@@ -259,8 +253,7 @@ def main():
             if l2cap is not None and l2cap[1] != 0x0004:
                 handle, cid, payload = l2cap
                 ts_s = timestamp.strftime("%H:%M:%S.%f")[:-3]
-                print(f"[{ts_s}] {direction} L2CAP handle=0x{handle:04x} "
-                      f"cid=0x{cid:04x}  {hexdump(payload)}")
+                print(f"[{ts_s}] {direction} L2CAP handle=0x{handle:04x} cid=0x{cid:04x}  {hexdump(payload)}")
                 shown += 1
                 continue
 
@@ -272,9 +265,7 @@ def main():
         if handle_filter is not None and handle != handle_filter:
             continue
 
-        interesting = args.all_att or opcode in (
-            WRITE_LIKE | NOTIFY_LIKE | {0x01}
-        )
+        interesting = args.all_att or opcode in (WRITE_LIKE | NOTIFY_LIKE | {0x01})
         if not interesting:
             continue
 
@@ -282,8 +273,7 @@ def main():
         name = ATT_OPCODES.get(opcode, f"0x{opcode:02x}")
         handle_s = f"handle=0x{handle:04x}" if handle is not None else ""
         ts_s = timestamp.strftime("%H:%M:%S.%f")[:-3]
-        print(f"[{ts_s}] {direction} {name:<28} {handle_s}  "
-              f"{hexdump(payload)}")
+        print(f"[{ts_s}] {direction} {name:<28} {handle_s}  {hexdump(payload)}")
 
     print(f"\n{count} total packets scanned, {shown} ATT PDU(s) shown.")
     if shown == 0:

@@ -117,8 +117,7 @@ async def sweep(device, opcodes, wait_s, settle_s):
     def on_notify(_sender, data):
         inbox.put_nowait(bytes(data))
 
-    async with BleakClient(device, timeout=30.0,
-                           disconnected_callback=on_disconnect) as client:
+    async with BleakClient(device, timeout=30.0, disconnected_callback=on_disconnect) as client:
         print(f"[{ts()}] Connected.\n")
         await client.start_notify(CH_CMD, on_notify)
 
@@ -130,8 +129,7 @@ async def sweep(device, opcodes, wait_s, settle_s):
             frame = bytes([0x01, opcode])
             note = KNOWN.get(opcode, "")
             label = f"0x{opcode:02x}"
-            print(f"[{ts()}] --> {label} : {hexdump(frame)}"
-                  f"{'   (' + note + ')' if note else ''}")
+            print(f"[{ts()}] --> {label} : {hexdump(frame)}{'   (' + note + ')' if note else ''}")
 
             while not inbox.empty():
                 inbox.get_nowait()
@@ -154,16 +152,14 @@ async def sweep(device, opcodes, wait_s, settle_s):
                 except Exception:  # noqa: BLE001
                     latched = None
                 if latched and latched[:1] == b"\x00":
-                    print(f"           (no notify, but latched) "
-                          f"{hexdump(latched)}")
+                    print(f"           (no notify, but latched) {hexdump(latched)}")
                     results[opcode] = ("latched", latched)
                 else:
                     print("           no response")
                     results[opcode] = ("silent", None)
             else:
                 echo_ok = len(reply) > 1 and reply[1] == opcode
-                print(f"           <<< {hexdump(reply)}"
-                      f"{'' if echo_ok else '   [opcode echo MISMATCH]'}")
+                print(f"           <<< {hexdump(reply)}{'' if echo_ok else '   [opcode echo MISMATCH]'}")
                 results[opcode] = ("reply", reply)
 
             await asyncio.sleep(settle_s)
@@ -184,26 +180,25 @@ def report(results):
         print("\nOpcodes that answered:")
         baseline = answered.get(0x02)
         for opcode, payload in sorted(answered.items()):
-            same = "  (identical to 0x02 reply)" if (
-                baseline is not None and payload == baseline and opcode != 0x02
-            ) else ""
+            same = (
+                "  (identical to 0x02 reply)"
+                if (baseline is not None and payload == baseline and opcode != 0x02)
+                else ""
+            )
             print(f"  0x{opcode:02x} -> {hexdump(payload)}{same}")
     else:
         print("\nNo opcode produced a response.")
 
     if silent:
-        print(f"\nSilent opcodes ({len(silent)}): "
-              f"{', '.join(f'0x{o:02x}' for o in silent)}")
+        print(f"\nSilent opcodes ({len(silent)}): {', '.join(f'0x{o:02x}' for o in silent)}")
     if rejected:
-        print(f"\nWrite-rejected ({len(rejected)}): "
-              f"{', '.join(f'0x{o:02x}' for o in rejected)}")
+        print(f"\nWrite-rejected ({len(rejected)}): {', '.join(f'0x{o:02x}' for o in rejected)}")
 
     distinct = {}
     for opcode, payload in answered.items():
         distinct.setdefault(bytes(payload), []).append(opcode)
     if len(distinct) > 1:
-        print(f"\n{len(distinct)} DISTINCT reply payloads - "
-              f"these opcodes do different things:")
+        print(f"\n{len(distinct)} DISTINCT reply payloads - these opcodes do different things:")
         for payload, ops in distinct.items():
             ops_s = ", ".join(f"0x{o:02x}" for o in ops)
             print(f"  {ops_s}: {hexdump(payload)}")
@@ -213,28 +208,20 @@ async def main():
     parser = argparse.ArgumentParser(description="Sweep Galcon GL6100 opcodes")
     parser.add_argument("--start", type=parse_int, default=0x00)
     parser.add_argument("--end", type=parse_int, default=0x0F)
-    parser.add_argument("--wait", type=float, default=2.0,
-                        help="Seconds to wait for a reply")
-    parser.add_argument("--settle", type=float, default=0.5,
-                        help="Seconds between opcodes")
+    parser.add_argument("--wait", type=float, default=2.0, help="Seconds to wait for a reply")
+    parser.add_argument("--settle", type=float, default=0.5, help="Seconds between opcodes")
     parser.add_argument("--scan-time", type=float, default=60.0)
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Print the frames without sending them")
-    parser.add_argument("--yes", action="store_true",
-                        help="Skip the confirmation prompt")
-    parser.add_argument("--allow-blocked", action="store_true",
-                        help="Do not skip the precautionary blocklist")
+    parser.add_argument("--dry-run", action="store_true", help="Print the frames without sending them")
+    parser.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
+    parser.add_argument("--allow-blocked", action="store_true", help="Do not skip the precautionary blocklist")
     args = parser.parse_args()
 
-    opcodes = [o for o in range(args.start, args.end + 1)
-               if args.allow_blocked or o not in DEFAULT_BLOCKLIST]
+    opcodes = [o for o in range(args.start, args.end + 1) if args.allow_blocked or o not in DEFAULT_BLOCKLIST]
 
-    print(f"Opcode range 0x{args.start:02x}..0x{args.end:02x} "
-          f"({len(opcodes)} frames)")
+    print(f"Opcode range 0x{args.start:02x}..0x{args.end:02x} ({len(opcodes)} frames)")
     if args.dry_run:
         for o in opcodes:
-            print(f"  would send: 01 {o:02x}"
-                  f"{'   (' + KNOWN[o] + ')' if o in KNOWN else ''}")
+            print(f"  would send: 01 {o:02x}{'   (' + KNOWN[o] + ')' if o in KNOWN else ''}")
         return 0
 
     print("\nWARNING: these opcodes are undocumented. One of them may open a")

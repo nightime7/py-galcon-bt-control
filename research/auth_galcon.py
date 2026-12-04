@@ -69,12 +69,11 @@ def build_candidates(pin: str, include_config: bool, include_command: bool):
     """Return [(label, char_uuid, payload)] auth attempts, cheapest first."""
     digits = [int(c) for c in pin]
     n = int(pin)
-    ascii4 = pin.encode("ascii")                      # b"1234"
-    bcd2 = bytes([digits[0] << 4 | digits[1],
-                  digits[2] << 4 | digits[3]])        # 0x12 0x34
+    ascii4 = pin.encode("ascii")  # b"1234"
+    bcd2 = bytes([digits[0] << 4 | digits[1], digits[2] << 4 | digits[3]])  # 0x12 0x34
     u16le = n.to_bytes(2, "little")
     u16be = n.to_bytes(2, "big")
-    raw4 = bytes(digits)                              # 01 02 03 04
+    raw4 = bytes(digits)  # 01 02 03 04
 
     cands = [
         # --- 4-byte register: the Galcon 9001BT writes the PIN to its own
@@ -86,12 +85,10 @@ def build_candidates(pin: str, include_config: bool, include_command: bool):
         ("PIN4 u32le", CH_PIN4, n.to_bytes(4, "little")),
         ("PIN4 u32be", CH_PIN4, n.to_bytes(4, "big")),
         ("PIN4 bcd+pad", CH_PIN4, bcd2 + b"\x00\x00"),
-
         # --- 2-byte register: uint16 or packed BCD ---
         ("PIN2 u16le", CH_PIN2, u16le),
         ("PIN2 u16be", CH_PIN2, u16be),
         ("PIN2 bcd", CH_PIN2, bcd2),
-
     ]
 
     if include_command:
@@ -144,8 +141,7 @@ async def wake(client, verbose=False):
     """Poke the poll characteristic so status registers populate."""
     for with_response in (True, False):
         try:
-            await client.write_gatt_char(CH_PIN2, WAKE_PAYLOAD,
-                                         response=with_response)
+            await client.write_gatt_char(CH_PIN2, WAKE_PAYLOAD, response=with_response)
             await asyncio.sleep(0.4)
             return True
         except Exception as exc:  # noqa: BLE001
@@ -168,7 +164,7 @@ async def find_device(name_hint: str, mac: str, scan_time: float):
     holder = {}
 
     def cb(device, adv):
-        name = (device.name or adv.local_name or "")
+        name = device.name or adv.local_name or ""
         if device.address.upper() == mac.upper() or name_hint.lower() in name.lower():
             holder["dev"] = device
             holder["rssi"] = adv.rssi
@@ -204,10 +200,10 @@ async def run_sweep(device, candidates, verbose):
             payload = bytes(data)
             notifications.append((label, payload))
             print(f"[{ts()}]   <<< NOTIFY {label}: {hexdump(payload)}")
+
         return handler
 
-    async with BleakClient(device, timeout=30.0,
-                           disconnected_callback=on_disconnect) as client:
+    async with BleakClient(device, timeout=30.0, disconnected_callback=on_disconnect) as client:
         print(f"[{ts()}] Connected.")
 
         for uuid, label in ((CH_CMD, "20900101"), (CH_STATUS, "20900102")):
@@ -241,14 +237,12 @@ async def run_sweep(device, candidates, verbose):
             wrote = False
             for with_response in (True, False):
                 try:
-                    await client.write_gatt_char(uuid, payload,
-                                                 response=with_response)
+                    await client.write_gatt_char(uuid, payload, response=with_response)
                     wrote = True
                     break
                 except Exception as exc:  # noqa: BLE001
                     if verbose:
-                        print(f"      write(response={with_response}) "
-                              f"failed: {type(exc).__name__}: {exc}")
+                        print(f"      write(response={with_response}) failed: {type(exc).__name__}: {exc}")
             if not wrote:
                 print("      write rejected by device")
                 continue
@@ -272,21 +266,24 @@ async def run_sweep(device, candidates, verbose):
 
 
 async def main():
-    parser = argparse.ArgumentParser(
-        description="Probe Galcon app-level authentication")
+    parser = argparse.ArgumentParser(description="Probe Galcon app-level authentication")
     parser.add_argument("--pin", required=True, help="The 4-digit PIN")
-    parser.add_argument("--mac", default="",
-                        help="Optional MAC to disambiguate scans; discovery "
-                             "works by device name alone otherwise")
+    parser.add_argument(
+        "--mac", default="", help="Optional MAC to disambiguate scans; discovery works by device name alone otherwise"
+    )
     parser.add_argument("--name", default="gl6100")
     parser.add_argument("--scan-time", type=float, default=60.0)
     parser.add_argument("--verbose", action="store_true")
-    parser.add_argument("--include-config", action="store_true",
-                        help="Also write to 20900103/104. These likely hold "
-                             "zone/schedule config and could be corrupted.")
-    parser.add_argument("--include-command", action="store_true",
-                        help="Also write auth probes to 20900101. Dangerous: "
-                             "this is the schedule-save pipe on GL6100.")
+    parser.add_argument(
+        "--include-config",
+        action="store_true",
+        help="Also write to 20900103/104. These likely hold zone/schedule config and could be corrupted.",
+    )
+    parser.add_argument(
+        "--include-command",
+        action="store_true",
+        help="Also write auth probes to 20900101. Dangerous: this is the schedule-save pipe on GL6100.",
+    )
     args = parser.parse_args()
 
     if not (args.pin.isdigit() and len(args.pin) == 4):
@@ -295,12 +292,10 @@ async def main():
 
     device = await find_device(args.name, args.mac, args.scan_time)
     if device is None:
-        print("Valve not found. It advertises infrequently; try again, or "
-              "press a button on the unit first.")
+        print("Valve not found. It advertises infrequently; try again, or press a button on the unit first.")
         return 1
 
-    candidates = build_candidates(args.pin, args.include_config,
-                                  args.include_command)
+    candidates = build_candidates(args.pin, args.include_config, args.include_command)
     print(f"[{ts()}] {len(candidates)} candidate encodings to try.\n")
 
     try:

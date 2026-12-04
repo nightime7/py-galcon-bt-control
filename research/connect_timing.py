@@ -44,8 +44,7 @@ async def scan_for_device(scan_time: float, mac: str | None):
 
     def cb(device, adv):
         name = device.name or adv.local_name or ""
-        if (mac and device.address.upper() == mac.upper()) \
-                or NAME_HINT in name.lower():
+        if (mac and device.address.upper() == mac.upper()) or NAME_HINT in name.lower():
             holder["dev"] = device
             holder["rssi"] = adv.rssi
             found.set()
@@ -104,8 +103,8 @@ async def run(args):
     # --- Phase 3: reconnect with services= scoping + cached services ---
     log("Phase 3: reconnect with services=[SERVICE_UUID], use_cached_services=True")
     client3, scoped_elapsed = await timed_connect(
-        device, "reconnect (scoped)",
-        services=[SERVICE_UUID], winrt=dict(use_cached_services=True))
+        device, "reconnect (scoped)", services=[SERVICE_UUID], winrt=dict(use_cached_services=True)
+    )
     await client3.disconnect()
     log("disconnected")
     results.append(("reconnect scoped+cached", scoped_elapsed))
@@ -117,9 +116,7 @@ async def run(args):
         log(f"Phase 4: connect directly by address {mac}, no scan")
         try:
             start = time.monotonic()
-            client4 = BleakClient(mac, timeout=30.0,
-                                  services=[SERVICE_UUID],
-                                  winrt=dict(use_cached_services=True))
+            client4 = BleakClient(mac, timeout=30.0, services=[SERVICE_UUID], winrt=dict(use_cached_services=True))
             await client4.connect()
             elapsed = time.monotonic() - start
             log("direct-by-address connect: connected", elapsed)
@@ -129,8 +126,7 @@ async def run(args):
         except Exception as exc:  # noqa: BLE001
             log(f"direct-by-address connect FAILED: {type(exc).__name__}: {exc}")
     else:
-        log("Phase 4 skipped: no MAC known (--mac or --set-mac in "
-            "control_galcon.py)")
+        log("Phase 4 skipped: no MAC known (--mac or --set-mac in control_galcon.py)")
 
     print(f"\n[{ts()}] Summary:")
     for label, elapsed in results:
@@ -140,9 +136,9 @@ async def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mac", help="Controller MAC (defaults to the "
-                                     "value saved via control_galcon.py "
-                                     "--set-mac, if any)")
+    parser.add_argument(
+        "--mac", help="Controller MAC (defaults to the value saved via control_galcon.py --set-mac, if any)"
+    )
     parser.add_argument("--scan-time", type=float, default=60.0)
     args = parser.parse_args()
     return asyncio.run(run(args))

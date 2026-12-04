@@ -51,8 +51,7 @@ DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 WINDOW_POSITIONS = (5, 7, 9, 11)
 ZONE_IDLE_COLOR = "#9ca3af"
 ZONE_ACTIVE_COLOR = "#16a34a"
-ROOT = (Path(sys.executable).parent if getattr(sys, "frozen", False)
-    else Path(__file__).parent)
+ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 ICON_PATH = ROOT / "galcon.ico"
 
 
@@ -147,8 +146,7 @@ class GalconSession:
     def log(self, text):
         self.ui_queue.put(("log", text))
 
-    async def connect(self, scan_time=60.0, send_pin=False, pin=None, debug=False,
-                      mac=None):
+    async def connect(self, scan_time=60.0, send_pin=False, pin=None, debug=False, mac=None):
         self.debug = debug
         self.ui_queue.put(("busy", True))
 
@@ -162,10 +160,13 @@ class GalconSession:
         if device is not None:
             self.log(f"[{ts()}] Reconnecting to previously found device...")
             try:
-                client = BleakClient(device, timeout=15.0,
-                                     disconnected_callback=on_disconnect,
-                                     services=[SERVICE_UUID],
-                                     winrt=dict(use_cached_services=True))
+                client = BleakClient(
+                    device,
+                    timeout=15.0,
+                    disconnected_callback=on_disconnect,
+                    services=[SERVICE_UUID],
+                    winrt=dict(use_cached_services=True),
+                )
                 await client.connect()
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[{ts()}] Reconnect failed ({exc}); scanning again.")
@@ -178,10 +179,13 @@ class GalconSession:
                 self.log("Valve not found. Press a button on the unit to wake it and try again.")
                 self.ui_queue.put(("busy", False))
                 return
-            client = BleakClient(device, timeout=30.0,
-                                 disconnected_callback=on_disconnect,
-                                 services=[SERVICE_UUID],
-                                 winrt=dict(use_cached_services=True))
+            client = BleakClient(
+                device,
+                timeout=30.0,
+                disconnected_callback=on_disconnect,
+                services=[SERVICE_UUID],
+                winrt=dict(use_cached_services=True),
+            )
             await client.connect()
             self.last_device = device
 
@@ -199,8 +203,7 @@ class GalconSession:
         await wake_controller(self.client, debug=debug)
         await asyncio.sleep(0.5)
         if send_pin and pin:
-            await write_char(self.client, CHAR_PIN, pin_to_bytes(pin), "pin",
-                             debug=debug)
+            await write_char(self.client, CHAR_PIN, pin_to_bytes(pin), "pin", debug=debug)
             await asyncio.sleep(0.5)
         await self.refresh_all()
         self.ui_queue.put(("busy", False))
@@ -255,9 +258,7 @@ class GalconSession:
         self.ui_queue.put(("busy", True))
         try:
             payload = build_open_payload(zone, minutes)
-            ok = await write_char(client, CHAR_VALVE, payload,
-                                  f"OPEN zone {zone} for {minutes} min",
-                                  debug=self.debug)
+            ok = await write_char(client, CHAR_VALVE, payload, f"OPEN zone {zone} for {minutes} min", debug=self.debug)
             if not ok:
                 self.log(REPAIR_HINT)
                 return
@@ -271,8 +272,7 @@ class GalconSession:
         client = self._require_client()
         self.ui_queue.put(("busy", True))
         try:
-            ok = await write_char(client, CHAR_VALVE, build_close_payload(zone),
-                                  f"CLOSE zone {zone}", debug=self.debug)
+            ok = await write_char(client, CHAR_VALVE, build_close_payload(zone), f"CLOSE zone {zone}", debug=self.debug)
             if not ok:
                 self.log(REPAIR_HINT)
                 return
@@ -286,7 +286,7 @@ class GalconSession:
                         continue
                 else:
                     value = bytes(await client.read_gatt_char(CHAR_STATUS))
-                if not value or value[0] == 0xff or (value[0] & 0x0f) + 1 != zone:
+                if not value or value[0] == 0xFF or (value[0] & 0x0F) + 1 != zone:
                     break
             if value is not None:
                 self.ui_queue.put(("status", value))
@@ -300,8 +300,7 @@ class GalconSession:
         try:
             records = {}
             for zone in range(1, 5):
-                records[zone] = await read_schedule(client, zone, debug=self.debug,
-                                                    display=False)
+                records[zone] = await read_schedule(client, zone, debug=self.debug, display=False)
             self.ui_queue.put(("programs", records))
             self.log(f"[{ts()}] Program windows refreshed")
         finally:
@@ -320,8 +319,7 @@ class GalconSession:
             confirmed = None
             for _attempt in range(10):
                 await asyncio.sleep(0.6)
-                confirmed = await read_schedule(client, zone, debug=self.debug,
-                                                display=False)
+                confirmed = await read_schedule(client, zone, debug=self.debug, display=False)
                 if confirmed and confirmed[:15] == record[:15]:
                     self.ui_queue.put(("programs_patch", {zone: confirmed}))
                     self.log(f"[{ts()}] Saved zone {zone} program")
@@ -330,12 +328,13 @@ class GalconSession:
             if confirmed:
                 requested = record[1] * 60 + record[2]
                 actual = confirmed[1] * 60 + confirmed[2]
-                self.log(f"[{ts()}] Zone {zone} save was not confirmed: "
-                         f"requested {requested} min, controller reports "
-                         f"{actual} min")
+                self.log(
+                    f"[{ts()}] Zone {zone} save was not confirmed: "
+                    f"requested {requested} min, controller reports "
+                    f"{actual} min"
+                )
             else:
-                self.log(f"[{ts()}] Zone {zone} save was written but could "
-                         "not be confirmed by readback")
+                self.log(f"[{ts()}] Zone {zone} save was written but could not be confirmed by readback")
         finally:
             self.ui_queue.put(("busy", False))
 
@@ -349,13 +348,15 @@ class GalconSession:
         self.ui_queue.put(("busy", True))
         try:
             effective = percent if enabled else SEASONAL_DISABLED_PERCENT
-            await write_char(client, CHAR_VALVE,
-                             build_seasonal_payload(effective),
-                             f"SEASONAL ADJUSTMENT {effective}%",
-                             debug=self.debug)
+            await write_char(
+                client,
+                CHAR_VALVE,
+                build_seasonal_payload(effective),
+                f"SEASONAL ADJUSTMENT {effective}%",
+                debug=self.debug,
+            )
             state = "enabled" if enabled else "disabled"
-            self.log(f"[{ts()}] Seasonal adjustment {state} "
-                     f"({effective}%)")
+            self.log(f"[{ts()}] Seasonal adjustment {state} ({effective}%)")
         finally:
             self.ui_queue.put(("busy", False))
 
@@ -363,8 +364,7 @@ class GalconSession:
         client = self._require_client()
         self.ui_queue.put(("busy", True))
         try:
-            await write_char(client, CHAR_VALVE, build_rainoff_payload(days),
-                             f"RAIN OFF {days} days", debug=self.debug)
+            await write_char(client, CHAR_VALVE, build_rainoff_payload(days), f"RAIN OFF {days} days", debug=self.debug)
             self.log(f"[{ts()}] Rain off set to {days} days")
         finally:
             self.ui_queue.put(("busy", False))
@@ -372,8 +372,8 @@ class GalconSession:
 
 class MqttBridgeSession:
     """Present the MQTT bridge through the same operations as direct BLE."""
-    def __init__(self, ui_queue, host, port, prefix, username=None,
-                 password=None, tls=False):
+
+    def __init__(self, ui_queue, host, port, prefix, username=None, password=None, tls=False):
         self.ui_queue = ui_queue
         self.host = host
         self.port = port
@@ -415,8 +415,7 @@ class MqttBridgeSession:
         if not self.host:
             raise RuntimeError("MQTT host is required for bridge mode")
         self._connected_event.clear()
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
-                                  client_id=f"galcon-gui-{int(time.time())}")
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"galcon-gui-{int(time.time())}")
         if self.username:
             self.client.username_pw_set(self.username, self.password)
         if self.tls:
@@ -438,8 +437,7 @@ class MqttBridgeSession:
 
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties=None):
         if reason_code != 0:
-            self.loop.call_soon_threadsafe(
-                self.ui_queue.put, ("log", f"MQTT connection failed: {reason_code}"))
+            self.loop.call_soon_threadsafe(self.ui_queue.put, ("log", f"MQTT connection failed: {reason_code}"))
             return
         client.subscribe(self.topic("#"), qos=1)
         self.loop.call_soon_threadsafe(self._connected_event.set)
@@ -448,8 +446,7 @@ class MqttBridgeSession:
         suffix = message.topic.removeprefix(f"{self.prefix}/")
         text = message.payload.decode("utf-8", errors="replace")
         if suffix.startswith("command/result/"):
-            self.loop.call_soon_threadsafe(
-                self._complete_command, suffix.rsplit("/", 1)[-1], text)
+            self.loop.call_soon_threadsafe(self._complete_command, suffix.rsplit("/", 1)[-1], text)
         elif suffix == "availability":
             self.ui_queue.put(("bridge_availability", text))
         elif suffix.startswith("zone/") and suffix.endswith("/state"):
@@ -464,8 +461,7 @@ class MqttBridgeSession:
         elif suffix.startswith("zone/") and suffix.endswith("/program/details"):
             try:
                 zone = int(suffix.split("/")[1])
-                self.ui_queue.put(("programs_patch", {
-                    zone: self._record_from_details(json.loads(text))}))
+                self.ui_queue.put(("programs_patch", {zone: self._record_from_details(json.loads(text))}))
             except (ValueError, TypeError, json.JSONDecodeError):
                 pass
         elif suffix == "error" and text:
@@ -486,9 +482,11 @@ class MqttBridgeSession:
             future.set_exception(RuntimeError(result.get("error", "Bridge command failed")))
 
     def _publish_zone_status(self):
-        active = {zone: self._zone_remaining.get(zone, 0)
-                  for zone, is_active in self._zone_state.items()
-                  if is_active and self._zone_remaining.get(zone, 0) > 0}
+        active = {
+            zone: self._zone_remaining.get(zone, 0)
+            for zone, is_active in self._zone_state.items()
+            if is_active and self._zone_remaining.get(zone, 0) > 0
+        }
         self.ui_queue.put(("mqtt_status", active))
 
     @staticmethod
@@ -509,13 +507,13 @@ class MqttBridgeSession:
             record[5] = int(details.get("start_hour", 0))
             record[6] = int(details.get("start_minute", 0))
             record[13] = 0x80 + int(details.get("start_in_days", 0))
-            record[14] = 0xc0 + int(details.get("cadence_days", 1))
+            record[14] = 0xC0 + int(details.get("cadence_days", 1))
         else:
             record[4] = int(details.get("days_mask", 0))
-            record[11], record[13] = 0xff, 0x80
+            record[11], record[13] = 0xFF, 0x80
         for index, window in enumerate(details.get("windows", [])):
             pos = WINDOW_POSITIONS[index]
-            record[pos] = int(window["hour"]) if window.get("enabled") else 0xff
+            record[pos] = int(window["hour"]) if window.get("enabled") else 0xFF
             record[pos + 1] = int(window["minute"] or 0) if window.get("enabled") else 0
         return bytes(record)
 
@@ -594,8 +592,7 @@ class GalconGui(tk.Tk):
         self.minsize(1080, 660)
         self.ui_queue = queue.Queue()
         self.mqtt_config = load_mqtt_config()
-        self.connection_mode = tk.StringVar(
-            value="mqtt" if self.mqtt_config.get("mqtt_host") else "ble")
+        self.connection_mode = tk.StringVar(value="mqtt" if self.mqtt_config.get("mqtt_host") else "ble")
         self.session = GalconSession(self.ui_queue)
         self.program_records = {}
         self.active_zone = None
@@ -651,31 +648,23 @@ class GalconGui(tk.Tk):
         menubar = tk.Menu(self)
 
         file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="Export Configuration...",
-                              command=self._export_config)
-        file_menu.add_command(label="Import Configuration...",
-                              command=self._import_config)
+        file_menu.add_command(label="Export Configuration...", command=self._export_config)
+        file_menu.add_command(label="Import Configuration...", command=self._import_config)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self._on_close)
         menubar.add_cascade(label="File", menu=file_menu)
 
         edit_menu = tk.Menu(menubar, tearoff=0)
-        edit_menu.add_command(label="Undo", accelerator="Ctrl+Z",
-                              command=lambda: self._edit_event("<<Undo>>"))
-        edit_menu.add_command(label="Redo", accelerator="Ctrl+Y",
-                              command=lambda: self._edit_event("<<Redo>>"))
+        edit_menu.add_command(label="Undo", accelerator="Ctrl+Z", command=lambda: self._edit_event("<<Undo>>"))
+        edit_menu.add_command(label="Redo", accelerator="Ctrl+Y", command=lambda: self._edit_event("<<Redo>>"))
         edit_menu.add_separator()
-        edit_menu.add_command(label="Cut", accelerator="Ctrl+X",
-                              command=lambda: self._edit_event("<<Cut>>"))
-        edit_menu.add_command(label="Copy", accelerator="Ctrl+C",
-                              command=lambda: self._edit_event("<<Copy>>"))
-        edit_menu.add_command(label="Paste", accelerator="Ctrl+V",
-                              command=lambda: self._edit_event("<<Paste>>"))
+        edit_menu.add_command(label="Cut", accelerator="Ctrl+X", command=lambda: self._edit_event("<<Cut>>"))
+        edit_menu.add_command(label="Copy", accelerator="Ctrl+C", command=lambda: self._edit_event("<<Copy>>"))
+        edit_menu.add_command(label="Paste", accelerator="Ctrl+V", command=lambda: self._edit_event("<<Paste>>"))
         menubar.add_cascade(label="Edit", menu=edit_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="Check for Updates...",
-                              command=self._check_updates)
+        help_menu.add_command(label="Check for Updates...", command=self._check_updates)
         help_menu.add_separator()
         help_menu.add_command(label="About", command=self._show_about)
         menubar.add_cascade(label="Help", menu=help_menu)
@@ -723,31 +712,27 @@ class GalconGui(tk.Tk):
         top2 = ttk.Frame(self, padding=(14, 0, 14, 8))
         top2.grid(row=1, column=0, sticky="ew")
         ttk.Label(top2, text="Connection").grid(row=0, column=0, sticky="e")
-        ttk.Radiobutton(top2, text="Bluetooth", value="ble",
-                        variable=self.connection_mode,
-                        command=self._on_connection_mode_changed).grid(
-                            row=0, column=1, sticky="w", padx=(6, 0))
-        ttk.Radiobutton(top2, text="MQTT bridge", value="mqtt",
-                        variable=self.connection_mode,
-                        command=self._on_connection_mode_changed).grid(
-                            row=0, column=2, sticky="w", padx=6)
+        ttk.Radiobutton(
+            top2, text="Bluetooth", value="ble", variable=self.connection_mode, command=self._on_connection_mode_changed
+        ).grid(row=0, column=1, sticky="w", padx=(6, 0))
+        ttk.Radiobutton(
+            top2,
+            text="MQTT bridge",
+            value="mqtt",
+            variable=self.connection_mode,
+            command=self._on_connection_mode_changed,
+        ).grid(row=0, column=2, sticky="w", padx=6)
         ttk.Label(top2, text="Host").grid(row=0, column=3, sticky="e")
-        self.mqtt_host_var = tk.StringVar(
-            value=self.mqtt_config.get("mqtt_host", ""))
-        self.mqtt_host_entry = ttk.Entry(top2, width=20,
-                                         textvariable=self.mqtt_host_var)
+        self.mqtt_host_var = tk.StringVar(value=self.mqtt_config.get("mqtt_host", ""))
+        self.mqtt_host_entry = ttk.Entry(top2, width=20, textvariable=self.mqtt_host_var)
         self.mqtt_host_entry.grid(row=0, column=4, padx=6)
         ttk.Label(top2, text="Port").grid(row=0, column=5, sticky="e")
-        self.mqtt_port_var = tk.IntVar(
-            value=int(self.mqtt_config.get("mqtt_port", 1883)))
-        self.mqtt_port_entry = ttk.Spinbox(top2, from_=1, to=65535, width=7,
-                                           textvariable=self.mqtt_port_var)
+        self.mqtt_port_var = tk.IntVar(value=int(self.mqtt_config.get("mqtt_port", 1883)))
+        self.mqtt_port_entry = ttk.Spinbox(top2, from_=1, to=65535, width=7, textvariable=self.mqtt_port_var)
         self.mqtt_port_entry.grid(row=0, column=6, padx=6)
         ttk.Label(top2, text="Prefix").grid(row=0, column=7, sticky="e")
-        self.mqtt_prefix_var = tk.StringVar(
-            value=self.mqtt_config.get("prefix", DEFAULT_PREFIX))
-        self.mqtt_prefix_entry = ttk.Entry(top2, width=18,
-                                           textvariable=self.mqtt_prefix_var)
+        self.mqtt_prefix_var = tk.StringVar(value=self.mqtt_config.get("prefix", DEFAULT_PREFIX))
+        self.mqtt_prefix_entry = ttk.Entry(top2, width=18, textvariable=self.mqtt_prefix_var)
         self.mqtt_prefix_entry.grid(row=0, column=8, padx=6)
         ttk.Label(top2, text="MAC (optional)").grid(row=1, column=0, sticky="e")
         self.mac_var = tk.StringVar(value=load_saved_mac() or "")
@@ -778,28 +763,36 @@ class GalconGui(tk.Tk):
         actions.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
         for col in range(6):
             actions.columnconfigure(col, weight=1)
-        self._connected_widget(ttk.Button(actions, text="Refresh Status",
-                          command=self._refresh_status)).grid(row=0, column=0, padx=4, pady=4, sticky="ew")
-        self._connected_widget(ttk.Button(actions, text="Refresh Programs",
-                          command=self._refresh_programs)).grid(row=0, column=1, padx=4, pady=4, sticky="ew")
-        self._connected_widget(ttk.Button(actions, text="Refresh All",
-                  command=self._refresh_all)).grid(row=0, column=2, padx=4, pady=4, sticky="ew")
+        self._connected_widget(ttk.Button(actions, text="Refresh Status", command=self._refresh_status)).grid(
+            row=0, column=0, padx=4, pady=4, sticky="ew"
+        )
+        self._connected_widget(ttk.Button(actions, text="Refresh Programs", command=self._refresh_programs)).grid(
+            row=0, column=1, padx=4, pady=4, sticky="ew"
+        )
+        self._connected_widget(ttk.Button(actions, text="Refresh All", command=self._refresh_all)).grid(
+            row=0, column=2, padx=4, pady=4, sticky="ew"
+        )
         ttk.Label(actions, text="Seasonal %").grid(row=1, column=0, sticky="e", padx=4, pady=4)
         self.seasonal_var = tk.IntVar(value=100)
-        ttk.Spinbox(actions, from_=0, to=250, textvariable=self.seasonal_var, width=9).grid(row=1, column=1, sticky="w", padx=4, pady=4)
+        ttk.Spinbox(actions, from_=0, to=250, textvariable=self.seasonal_var, width=9).grid(
+            row=1, column=1, sticky="w", padx=4, pady=4
+        )
         self.seasonal_enabled_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(actions, text="Enabled",
-                variable=self.seasonal_enabled_var).grid(
-                    row=1, column=2, padx=4, pady=4, sticky="w")
-        self._connected_widget(ttk.Button(actions, text="Apply",
-                  command=self._set_seasonal)).grid(row=1, column=3, padx=4, pady=4, sticky="ew")
+        ttk.Checkbutton(actions, text="Enabled", variable=self.seasonal_enabled_var).grid(
+            row=1, column=2, padx=4, pady=4, sticky="w"
+        )
+        self._connected_widget(ttk.Button(actions, text="Apply", command=self._set_seasonal)).grid(
+            row=1, column=3, padx=4, pady=4, sticky="ew"
+        )
         ttk.Label(actions, text="Rain off days").grid(row=2, column=0, sticky="e", padx=4, pady=4)
         self.rainoff_var = tk.IntVar(value=0)
-        ttk.Spinbox(actions, from_=0, to=99, textvariable=self.rainoff_var, width=9).grid(row=2, column=1, sticky="w", padx=4, pady=4)
-        self._connected_widget(ttk.Button(actions, text="Apply",
-                          command=self._set_rainoff)).grid(row=2, column=2, padx=4, pady=4, sticky="ew")
-        self.log_text = tk.Text(actions, height=7, wrap="word", relief="sunken",
-                                bd=1, undo=True)
+        ttk.Spinbox(actions, from_=0, to=99, textvariable=self.rainoff_var, width=9).grid(
+            row=2, column=1, sticky="w", padx=4, pady=4
+        )
+        self._connected_widget(ttk.Button(actions, text="Apply", command=self._set_rainoff)).grid(
+            row=2, column=2, padx=4, pady=4, sticky="ew"
+        )
+        self.log_text = tk.Text(actions, height=7, wrap="word", relief="sunken", bd=1, undo=True)
         self.log_text.grid(row=3, column=0, columnspan=6, sticky="nsew", pady=(10, 0))
         actions.rowconfigure(3, weight=1)
 
@@ -813,16 +806,17 @@ class GalconGui(tk.Tk):
         selector.columnconfigure(3, weight=1)
         ttk.Label(selector, text="Zone").grid(row=0, column=0, sticky="w")
         self.edit_zone_var = tk.IntVar(value=1)
-        zone_select = ttk.Combobox(selector, width=8, state="readonly",
-                                   values=(1, 2, 3, 4),
-                                   textvariable=self.edit_zone_var)
+        zone_select = ttk.Combobox(
+            selector, width=8, state="readonly", values=(1, 2, 3, 4), textvariable=self.edit_zone_var
+        )
         zone_select.grid(row=0, column=1, padx=(8, 16), sticky="w")
         zone_select.bind("<<ComboboxSelected>>", self._load_zone_from_spin)
-        self._connected_widget(ttk.Button(selector, text="Refresh",
-                          command=self._refresh_programs)).grid(row=0, column=2, padx=(0, 8))
-        self._connected_widget(ttk.Button(selector, text="Save Zone Program",
-                                          style="Accent.TButton",
-                                          command=self._save_program)).grid(row=0, column=4, sticky="e")
+        self._connected_widget(ttk.Button(selector, text="Refresh", command=self._refresh_programs)).grid(
+            row=0, column=2, padx=(0, 8)
+        )
+        self._connected_widget(
+            ttk.Button(selector, text="Save Zone Program", style="Accent.TButton", command=self._save_program)
+        ).grid(row=0, column=4, sticky="e")
 
         summary = ttk.Frame(programs)
         summary.grid(row=1, column=0, sticky="ew", pady=(0, 12))
@@ -830,14 +824,15 @@ class GalconGui(tk.Tk):
             summary.columnconfigure(col, weight=1)
         ttk.Label(summary, text="Duration (min)").grid(row=0, column=0, sticky="w")
         self.edit_duration_var = tk.IntVar(value=0)
-        ttk.Spinbox(summary, from_=0, to=600, width=12,
-                    textvariable=self.edit_duration_var).grid(row=0, column=1, sticky="w", padx=(8, 22))
-        ttk.Radiobutton(summary, text="Weekly", variable=self.mode_var,
-                        value="weekly",
-                        command=self._sync_mode_controls).grid(row=0, column=2, sticky="w", padx=(12, 6))
-        ttk.Radiobutton(summary, text="Cyclic", variable=self.mode_var,
-                        value="cyclic",
-                        command=self._sync_mode_controls).grid(row=0, column=3, sticky="w", padx=6)
+        ttk.Spinbox(summary, from_=0, to=600, width=12, textvariable=self.edit_duration_var).grid(
+            row=0, column=1, sticky="w", padx=(8, 22)
+        )
+        ttk.Radiobutton(
+            summary, text="Weekly", variable=self.mode_var, value="weekly", command=self._sync_mode_controls
+        ).grid(row=0, column=2, sticky="w", padx=(12, 6))
+        ttk.Radiobutton(
+            summary, text="Cyclic", variable=self.mode_var, value="cyclic", command=self._sync_mode_controls
+        ).grid(row=0, column=3, sticky="w", padx=6)
 
         self.weekly_frame = ttk.LabelFrame(programs, text="Weekly Days", padding=8)
         self.weekly_frame.grid(row=2, column=0, sticky="ew", pady=(0, 12))
@@ -845,10 +840,13 @@ class GalconGui(tk.Tk):
             self.weekly_frame.columnconfigure(idx, weight=1)
             label_var = tk.StringVar(value=f"  {name}")
             self.day_label_vars.append(label_var)
-            checkbutton = ttk.Checkbutton(self.weekly_frame, textvariable=label_var,
-                                          variable=self.day_vars[idx],
-                                          style="Toolbutton",
-                                          command=self._sync_day_labels)
+            checkbutton = ttk.Checkbutton(
+                self.weekly_frame,
+                textvariable=label_var,
+                variable=self.day_vars[idx],
+                style="Toolbutton",
+                command=self._sync_day_labels,
+            )
             checkbutton.grid(row=0, column=idx, padx=3, sticky="ew")
             self.day_checkbuttons.append(checkbutton)
             self.weekly_controls.append(checkbutton)
@@ -865,10 +863,8 @@ class GalconGui(tk.Tk):
             ("Start minute", self.cyclic_minute_var, tuple(range(0, 60, 5))),
         )
         for row, (text, var, values) in enumerate(cyclic_fields):
-            ttk.Label(self.cyclic_frame, text=text).grid(
-                row=row, column=0, sticky="w", padx=(0, 14), pady=4)
-            box = ttk.Combobox(self.cyclic_frame, width=10, state="readonly",
-                               values=values, textvariable=var)
+            ttk.Label(self.cyclic_frame, text=text).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
+            box = ttk.Combobox(self.cyclic_frame, width=10, state="readonly", values=values, textvariable=var)
             box.grid(row=row, column=1, sticky="w", pady=4)
             self.cyclic_controls.append(box)
 
@@ -894,20 +890,25 @@ class GalconGui(tk.Tk):
             self.window_minute_vars.append(minute_var)
             self.window_enabled_vars.append(enabled_var)
             ttk.Label(self.windows_frame, text=str(idx + 1)).grid(row=idx + 1, column=0, sticky="w", padx=4, pady=5)
-            ttk.Radiobutton(self.windows_frame, variable=enabled_var, value=True,
-                            command=lambda i=idx: self._sync_window_enabled(i)).grid(row=idx + 1, column=1, sticky="w", padx=4, pady=5)
-            ttk.Radiobutton(self.windows_frame, variable=enabled_var, value=False,
-                            command=lambda i=idx: self._sync_window_enabled(i)).grid(row=idx + 1, column=2, sticky="w", padx=4, pady=5)
+            ttk.Radiobutton(
+                self.windows_frame, variable=enabled_var, value=True, command=lambda i=idx: self._sync_window_enabled(i)
+            ).grid(row=idx + 1, column=1, sticky="w", padx=4, pady=5)
+            ttk.Radiobutton(
+                self.windows_frame,
+                variable=enabled_var,
+                value=False,
+                command=lambda i=idx: self._sync_window_enabled(i),
+            ).grid(row=idx + 1, column=2, sticky="w", padx=4, pady=5)
             time_cell = ttk.Frame(self.windows_frame)
             time_cell.grid(row=idx + 1, column=3, sticky="w", padx=(24, 4), pady=5)
-            hour_box = ttk.Combobox(time_cell, width=5, state="readonly",
-                                    values=tuple(range(0, 24)),
-                                    textvariable=hour_var)
+            hour_box = ttk.Combobox(
+                time_cell, width=5, state="readonly", values=tuple(range(0, 24)), textvariable=hour_var
+            )
             hour_box.pack(side="left")
             ttk.Label(time_cell, text=":").pack(side="left", padx=3)
-            minute_box = ttk.Combobox(time_cell, width=5, state="readonly",
-                                      values=tuple(range(0, 60, 5)),
-                                      textvariable=minute_var)
+            minute_box = ttk.Combobox(
+                time_cell, width=5, state="readonly", values=tuple(range(0, 60, 5)), textvariable=minute_var
+            )
             minute_box.pack(side="left")
             self.window_time_controls.append((hour_box, minute_box))
 
@@ -915,8 +916,7 @@ class GalconGui(tk.Tk):
         frame = ttk.LabelFrame(parent, text=f"Zone {zone}", padding=8)
         frame.grid(row=0, column=column, sticky="nsew", padx=4)
         frame.columnconfigure(0, weight=1)
-        canvas = tk.Canvas(frame, width=34, height=34, highlightthickness=0,
-                           bg=self.theme_bg)
+        canvas = tk.Canvas(frame, width=34, height=34, highlightthickness=0, bg=self.theme_bg)
         indicator = canvas.create_oval(5, 5, 29, 29, fill=ZONE_IDLE_COLOR, outline="")
         canvas.grid(row=0, column=0, pady=(0, 2))
         state_label = ttk.Label(frame, text="Idle")
@@ -930,11 +930,13 @@ class GalconGui(tk.Tk):
         ttk.Spinbox(row, from_=1, to=600, width=5, textvariable=minutes_var).pack(side="left", padx=3)
         button_row = ttk.Frame(frame)
         button_row.grid(row=4, column=0, sticky="ew")
-        open_button = self._connected_widget(ttk.Button(
-            button_row, text="Open", command=lambda z=zone: self._open_zone(z)))
+        open_button = self._connected_widget(
+            ttk.Button(button_row, text="Open", command=lambda z=zone: self._open_zone(z))
+        )
         open_button.pack(side="left", expand=True, fill="x", padx=(0, 3))
-        close_button = self._connected_widget(ttk.Button(
-            button_row, text="Close", command=lambda z=zone: self._close_zone(z)))
+        close_button = self._connected_widget(
+            ttk.Button(button_row, text="Close", command=lambda z=zone: self._close_zone(z))
+        )
         close_button.pack(side="left", expand=True, fill="x", padx=(3, 0))
         self.zone_widgets[zone] = {
             "canvas": canvas,
@@ -953,8 +955,7 @@ class GalconGui(tk.Tk):
         self.connection_label.configure(text=label)
         self.connect_button.configure(state="disabled" if connected else "normal")
         self.disconnect_button.configure(state="normal" if connected else "disabled")
-        self._set_widget_state(self.connected_controls,
-                               "normal" if connected else "disabled")
+        self._set_widget_state(self.connected_controls, "normal" if connected else "disabled")
         if not connected:
             self.active_zone = None
             self.active_zones.clear()
@@ -975,10 +976,14 @@ class GalconGui(tk.Tk):
                 messagebox.showerror("MQTT bridge", "MQTT host and topic prefix are required.")
                 return
             self.session = MqttBridgeSession(
-                self.ui_queue, host, int(self.mqtt_port_var.get()), prefix,
+                self.ui_queue,
+                host,
+                int(self.mqtt_port_var.get()),
+                prefix,
                 self.mqtt_config.get("mqtt_username"),
                 self.mqtt_config.get("mqtt_password"),
-                bool(self.mqtt_config.get("mqtt_tls")))
+                bool(self.mqtt_config.get("mqtt_tls")),
+            )
             self.session.submit(self.session.connect())
             return
         pin = self.pin_var.get().strip()
@@ -986,19 +991,20 @@ class GalconGui(tk.Tk):
             messagebox.showerror("Invalid PIN", "PIN must be exactly 4 digits.")
             return
         mac = self.mac_var.get().strip()
-        self.session.submit(self.session.connect(
-            scan_time=float(self.scan_var.get()),
-            send_pin=self.send_pin_var.get(),
-            pin=pin or None,
-            debug=self.debug_var.get(),
-            mac=mac or None,
-        ))
+        self.session.submit(
+            self.session.connect(
+                scan_time=float(self.scan_var.get()),
+                send_pin=self.send_pin_var.get(),
+                pin=pin or None,
+                debug=self.debug_var.get(),
+                mac=mac or None,
+            )
+        )
 
     def _on_connection_mode_changed(self):
         mqtt_mode = self.connection_mode.get() == "mqtt"
         state = "normal" if mqtt_mode and not self.connected else "disabled"
-        for widget in (self.mqtt_host_entry, self.mqtt_port_entry,
-                       self.mqtt_prefix_entry):
+        for widget in (self.mqtt_host_entry, self.mqtt_port_entry, self.mqtt_prefix_entry):
             widget.configure(state=state)
 
     def _disconnect(self):
@@ -1023,23 +1029,24 @@ class GalconGui(tk.Tk):
     def _export_config(self):
         if not any(self.program_records.values()):
             if not messagebox.askyesno(
-                    "No programs loaded",
-                    "No zone programs have been read from the controller yet, "
-                    "so the export will contain device settings only.\n\n"
-                    "Export anyway?"):
+                "No programs loaded",
+                "No zone programs have been read from the controller yet, "
+                "so the export will contain device settings only.\n\n"
+                "Export anyway?",
+            ):
                 return
 
         path = filedialog.asksaveasfilename(
             title="Export configuration",
             defaultextension=".json",
             initialfile=f"galcon-config-{datetime.now():%Y%m%d}.json",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
         if not path:
             return
 
         payload = {
-            "_comment": "Galcon GL6100 configuration backup. Contains the "
-                        "controller PIN - do not share this file.",
+            "_comment": "Galcon GL6100 configuration backup. Contains the controller PIN - do not share this file.",
             "app_version": APP_VERSION,
             "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "device": {
@@ -1047,9 +1054,7 @@ class GalconGui(tk.Tk):
                 "mac": self.mac_var.get().strip(),
             },
             "zones": {
-                str(zone): bytes(record).hex()
-                for zone, record in sorted(self.program_records.items())
-                if record
+                str(zone): bytes(record).hex() for zone, record in sorted(self.program_records.items()) if record
             },
         }
 
@@ -1062,13 +1067,13 @@ class GalconGui(tk.Tk):
         self._log(f"[{ts()}] Configuration exported to {path}")
         messagebox.showinfo(
             "Export complete",
-            f"Configuration saved to:\n{path}\n\n"
-            "This file contains your controller PIN - keep it private.")
+            f"Configuration saved to:\n{path}\n\nThis file contains your controller PIN - keep it private.",
+        )
 
     def _import_config(self):
         path = filedialog.askopenfilename(
-            title="Import configuration",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+            title="Import configuration", filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+        )
         if not path:
             return
 
@@ -1078,8 +1083,7 @@ class GalconGui(tk.Tk):
             messagebox.showerror("Import failed", f"Could not read the file:\n{exc}")
             return
         if not isinstance(payload, dict):
-            messagebox.showerror("Import failed",
-                                 "That file is not a Galcon configuration backup.")
+            messagebox.showerror("Import failed", "That file is not a Galcon configuration backup.")
             return
 
         try:
@@ -1104,9 +1108,7 @@ class GalconGui(tk.Tk):
         self._log(f"[{ts()}] Configuration imported from {path}")
 
         if not records:
-            messagebox.showinfo(
-                "Import complete",
-                "Device settings were loaded. The file contained no zone programs.")
+            messagebox.showinfo("Import complete", "Device settings were loaded. The file contained no zone programs.")
             return
 
         if not self.connected:
@@ -1114,14 +1116,16 @@ class GalconGui(tk.Tk):
                 "Import complete",
                 f"Loaded {len(records)} zone program(s) into the editor.\n\n"
                 "Connect to the controller, then use Save Zone Program to "
-                "write them to the device.")
+                "write them to the device.",
+            )
             return
 
         if messagebox.askyesno(
-                "Write to controller?",
-                f"Loaded {len(records)} zone program(s).\n\n"
-                "Write them to the controller now?\n"
-                "This overwrites the existing schedules on those zones."):
+            "Write to controller?",
+            f"Loaded {len(records)} zone program(s).\n\n"
+            "Write them to the controller now?\n"
+            "This overwrites the existing schedules on those zones.",
+        ):
             self._connected_call(self.session.save_programs(records))
 
     def _parse_imported_zones(self, zones):
@@ -1137,8 +1141,7 @@ class GalconGui(tk.Tk):
             if not 1 <= zone <= 4:
                 raise ValueError(f"Zone {key} is outside the valid range 1-4.")
             if len(record) != 20:
-                raise ValueError(
-                    f"Zone {key} has {len(record)} bytes; expected 20.")
+                raise ValueError(f"Zone {key} has {len(record)} bytes; expected 20.")
             records[zone] = record
         return records
 
@@ -1152,48 +1155,49 @@ class GalconGui(tk.Tk):
             headers={
                 "Accept": "application/vnd.github+json",
                 "User-Agent": f"GalconGL6100Control/{APP_VERSION}",
-            })
+            },
+        )
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 data = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = ("No published releases were found."
-                      if exc.code == 404 else f"GitHub returned HTTP {exc.code}.")
+            detail = "No published releases were found." if exc.code == 404 else f"GitHub returned HTTP {exc.code}."
             self.ui_queue.put(("update_error", detail))
             return
         except Exception as exc:  # noqa: BLE001
             self.ui_queue.put(("update_error", f"{type(exc).__name__}: {exc}"))
             return
 
-        self.ui_queue.put(("update_result", {
-            "tag": str(data.get("tag_name") or "").lstrip("vV"),
-            "url": data.get("html_url")
-            or f"https://github.com/{GITHUB_REPO}/releases",
-        }))
+        self.ui_queue.put(
+            (
+                "update_result",
+                {
+                    "tag": str(data.get("tag_name") or "").lstrip("vV"),
+                    "url": data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases",
+                },
+            )
+        )
 
     def _handle_update_result(self, info):
         latest = info.get("tag") or ""
         url = info.get("url")
         if not latest:
             self._log(f"[{ts()}] Update check: no version reported")
-            messagebox.showwarning(
-                "Check for Updates",
-                "The latest release did not report a version number.")
+            messagebox.showwarning("Check for Updates", "The latest release did not report a version number.")
             return
 
         if _version_tuple(latest) > _version_tuple(APP_VERSION):
             self._log(f"[{ts()}] Update available: {latest}")
             if messagebox.askyesno(
-                    "Update available",
-                    f"A newer version is available.\n\n"
-                    f"Installed: {APP_VERSION}\nLatest: {latest}\n\n"
-                    "Open the download page?"):
+                "Update available",
+                f"A newer version is available.\n\n"
+                f"Installed: {APP_VERSION}\nLatest: {latest}\n\n"
+                "Open the download page?",
+            ):
                 webbrowser.open(url)
         else:
             self._log(f"[{ts()}] Up to date ({APP_VERSION})")
-            messagebox.showinfo(
-                "Check for Updates",
-                f"You are running the latest version ({APP_VERSION}).")
+            messagebox.showinfo("Check for Updates", f"You are running the latest version ({APP_VERSION}).")
 
     def _show_about(self):
         window = tk.Toplevel(self)
@@ -1203,36 +1207,36 @@ class GalconGui(tk.Tk):
 
         frame = ttk.Frame(window, padding=18)
         frame.grid(sticky="nsew")
-        ttk.Label(frame, text="Galcon GL6100 Control",
-                  style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(frame, text=f"Version {APP_VERSION}").grid(
-            row=1, column=0, sticky="w", pady=(4, 0))
-        ttk.Label(frame, wraplength=380, justify="left",
-                  text="Unofficial control tools for Galcon GL6100 / 6100BT "
-                       "DC4 Bluetooth LE irrigation valve controllers.").grid(
-            row=2, column=0, sticky="w", pady=(12, 0))
-        ttk.Label(frame, wraplength=380, justify="left",
-                  text=f"Repository: github.com/{GITHUB_REPO}").grid(
-            row=3, column=0, sticky="w", pady=(12, 0))
-        ttk.Label(frame, wraplength=380, justify="left",
-                  text="Licensed under the GNU General Public License v3.0.").grid(
-            row=4, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(frame, wraplength=380, justify="left",
-                  text="This project is not affiliated with, authorized by, or "
-                       "endorsed by Galcon. Use at your own risk.").grid(
-            row=5, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(frame, text="Galcon GL6100 Control", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(frame, text=f"Version {APP_VERSION}").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(
+            frame,
+            wraplength=380,
+            justify="left",
+            text="Unofficial control tools for Galcon GL6100 / 6100BT DC4 Bluetooth LE irrigation valve controllers.",
+        ).grid(row=2, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(frame, wraplength=380, justify="left", text=f"Repository: github.com/{GITHUB_REPO}").grid(
+            row=3, column=0, sticky="w", pady=(12, 0)
+        )
+        ttk.Label(
+            frame, wraplength=380, justify="left", text="Licensed under the GNU General Public License v3.0."
+        ).grid(row=4, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(
+            frame,
+            wraplength=380,
+            justify="left",
+            text="This project is not affiliated with, authorized by, or endorsed by Galcon. Use at your own risk.",
+        ).grid(row=5, column=0, sticky="w", pady=(8, 0))
 
         buttons = ttk.Frame(frame)
         buttons.grid(row=6, column=0, sticky="ew", pady=(18, 0))
-        ttk.Button(buttons, text="Repository",
-                   command=lambda: webbrowser.open(
-                       f"https://github.com/{GITHUB_REPO}")).pack(side="left")
-        ttk.Button(buttons, text="License",
-                   command=lambda: webbrowser.open(
-                       "https://www.gnu.org/licenses/gpl-3.0.html")).pack(
-            side="left", padx=6)
-        ttk.Button(buttons, text="Close",
-                   command=window.destroy).pack(side="right")
+        ttk.Button(
+            buttons, text="Repository", command=lambda: webbrowser.open(f"https://github.com/{GITHUB_REPO}")
+        ).pack(side="left")
+        ttk.Button(
+            buttons, text="License", command=lambda: webbrowser.open("https://www.gnu.org/licenses/gpl-3.0.html")
+        ).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
 
         window.grab_set()
 
@@ -1253,8 +1257,7 @@ class GalconGui(tk.Tk):
         self._connected_call(self.session.close_zone(zone))
 
     def _set_seasonal(self):
-        self._connected_call(self.session.set_seasonal(
-            int(self.seasonal_var.get()), self.seasonal_enabled_var.get()))
+        self._connected_call(self.session.set_seasonal(int(self.seasonal_var.get()), self.seasonal_enabled_var.get()))
 
     def _set_rainoff(self):
         self._connected_call(self.session.set_rainoff(int(self.rainoff_var.get())))
@@ -1289,8 +1292,7 @@ class GalconGui(tk.Tk):
                 self._render_programs()
             elif kind == "programs_patch":
                 selected_zone = int(self.edit_zone_var.get())
-                should_render = (selected_zone in payload and
-                                 selected_zone not in self.program_records)
+                should_render = selected_zone in payload and selected_zone not in self.program_records
                 self.program_records.update(payload)
                 if should_render:
                     self._render_programs()
@@ -1298,9 +1300,7 @@ class GalconGui(tk.Tk):
                 self._handle_update_result(payload)
             elif kind == "update_error":
                 self._log(f"[{ts()}] Update check failed: {payload}")
-                messagebox.showerror(
-                    "Check for Updates",
-                    f"Could not check for updates.\n\n{payload}")
+                messagebox.showerror("Check for Updates", f"Could not check for updates.\n\n{payload}")
         self.after(100, self._process_queue)
 
     def _log(self, text):
@@ -1311,13 +1311,13 @@ class GalconGui(tk.Tk):
         if not value or not any(value):
             self._log(f"[{ts()}] Status unavailable. {REPAIR_HINT}")
             return
-        if value[0] == 0xff:
+        if value[0] == 0xFF:
             self.active_zone = None
             self.active_zones.clear()
             self.remaining_by_zone = {}
             self.remaining_seconds = 0
         else:
-            self.active_zone = (value[0] & 0x0f) + 1
+            self.active_zone = (value[0] & 0x0F) + 1
             self.active_zones = {self.active_zone}
             self.remaining_seconds = max(0, value[2] * 60 + value[3])
             self.remaining_by_zone = {self.active_zone: self.remaining_seconds}
@@ -1346,8 +1346,7 @@ class GalconGui(tk.Tk):
         for zone, widgets in self.zone_widgets.items():
             if self.connection_mode.get() == "mqtt":
                 elapsed = time.monotonic() - self.status_seen_at
-                remaining = max(0, int(round(
-                    self.remaining_by_zone.get(zone, 0) - elapsed)))
+                remaining = max(0, int(round(self.remaining_by_zone.get(zone, 0) - elapsed)))
                 active = zone in self.active_zones and remaining > 0
             else:
                 remaining = self._current_remaining()
@@ -1358,8 +1357,7 @@ class GalconGui(tk.Tk):
             widgets["countdown"].configure(text=self._format_duration(remaining) if active else "--:--")
 
     def _periodic_status(self):
-        if (self.connected and self.busy_count == 0
-                and self.connection_mode.get() == "ble"):
+        if self.connected and self.busy_count == 0 and self.connection_mode.get() == "ble":
             self.session.submit(self.session.read_status())
         self.after(10000, self._periodic_status)
 
@@ -1367,7 +1365,7 @@ class GalconGui(tk.Tk):
         self._load_program(int(self.edit_zone_var.get()))
 
     def _format_window(self, hour, minute):
-        if hour == 0xff:
+        if hour == 0xFF:
             return "off"
         if hour > 23 or minute > 59:
             return f"{hour:02x}:{minute:02x}"
@@ -1389,7 +1387,7 @@ class GalconGui(tk.Tk):
             var.set(bool(days & (1 << idx)))
         self.start_in_var.set(max(0, record[13] - 0x80))
         self.cadence_var.set(max(1, record[14] - 0xC0))
-        if record[5] != 0xff:
+        if record[5] != 0xFF:
             self.cyclic_hour_var.set(record[5])
             self.cyclic_minute_var.set(self._nearest_five(record[6]))
         for idx, pos in enumerate(WINDOW_POSITIONS):
@@ -1432,10 +1430,8 @@ class GalconGui(tk.Tk):
             self.cyclic_frame.grid_remove()
             self.weekly_frame.grid()
             self.windows_frame.grid()
-        self._set_widget_state(self.weekly_controls,
-                               "disabled" if cyclic else "normal")
-        self._set_widget_state(self.cyclic_controls,
-                               "readonly" if cyclic else "disabled")
+        self._set_widget_state(self.weekly_controls, "disabled" if cyclic else "normal")
+        self._set_widget_state(self.cyclic_controls, "readonly" if cyclic else "disabled")
 
     def _save_program(self):
         zone = int(self.edit_zone_var.get())
@@ -1469,13 +1465,13 @@ class GalconGui(tk.Tk):
                 if var.get():
                     days |= 1 << idx
             record[4] = days
-            record[11] = 0xff
+            record[11] = 0xFF
             record[12] = 0x00
             record[13] = 0x80
             record[14] = 0x00
         for idx, pos in enumerate(WINDOW_POSITIONS):
             if not self.window_enabled_vars[idx].get():
-                record[pos] = 0xff
+                record[pos] = 0xFF
                 record[pos + 1] = 0x00
                 continue
             record[pos] = int(self.window_hour_vars[idx].get()) & 0xFF
