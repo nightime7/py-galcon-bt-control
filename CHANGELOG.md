@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added an optional ESPHome Bluetooth Proxy backend for the MQTT bridge.
+  Set `ble_backend: "esphome"` to run the existing Galcon protocol through an
+  ESPHome Native API BLE proxy (`aioesphomeapi`) instead of local `bleak`.
+- Added ESPHome proxy configuration/CLI options (`esphome_host`,
+  `esphome_port`, `esphome_noise_psk`, `esphome_password`,
+  `ble_address_type`, `esphome_scan_mode`) and a diagnostic probe script at
+  `research/probe_esphome_galcon.py`.
+- Documented Linux/container usage with an ESPHome proxy and clarified that the
+  ESPHome backend requires Python 3.11+.
+
 ## 1.2.38 - 2026-11-06
 
 ### Added

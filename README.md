@@ -51,8 +51,9 @@ Get-FileHash .\GalconGL6100Control-<version>-x64.msi -Algorithm SHA256
 
 Requirements:
 
-- Windows with Bluetooth LE support
-- Python 3.11 or newer
+- Windows with Bluetooth LE support for the default local BLE backend
+- Python 3.11 or newer if you want the optional ESPHome Bluetooth Proxy backend
+  (`aioesphomeapi`)
 
 ```powershell
 python -m venv .venv
@@ -141,6 +142,58 @@ Configuration is stored in `%APPDATA%\Galcon GL6100 Control` for installed
 applications. Source runs also accept `galcon_mqtt.json` beside the scripts.
 Command-line options override file settings. Do not commit configuration files
 containing broker credentials.
+
+### Using an ESPHome Bluetooth Proxy
+
+The bridge can also run on Linux or in a container with no local Bluetooth
+adapter by using an ESPHome device as a remote BLE proxy. The local Windows
+`bleak` backend remains the default.
+
+Requirements:
+
+- ESPHome firmware with `bluetooth_proxy:` and the Native API enabled
+- Python 3.11+ for the bridge process (`aioesphomeapi` is in `requirements.txt`)
+- Network access from the bridge to the proxy's Native API port (default `6053`)
+
+Example `galcon_mqtt.json`:
+
+```json
+{
+  "ble_backend": "esphome",
+  "esphome_host": "10.55.0.81",
+  "esphome_port": 6053,
+  "esphome_noise_psk": "",
+  "esphome_password": "",
+  "mqtt_host": "mqtt",
+  "mqtt_port": 1883,
+  "prefix": "galcon_gl6100",
+  "mac": "",
+  "scan_time": 60,
+  "ble_connect_timeout": 60,
+  "poll_interval": 0,
+  "keep_connected": false,
+  "idle_grace": 120
+}
+```
+
+Command-line example (dev container / Linux):
+
+```bash
+python galcon_mqtt.py --ble-backend esphome --esphome-host 10.55.0.81 \
+  --esphome-port 6053 --mqtt-host mqtt --mqtt-port 1883 --http-port 8765
+```
+
+Notes:
+
+- Discovery matches the advertised `GL6100` name; `mac` is optional.
+- By default the bridge disconnects after the normal idle grace (120 seconds)
+  to conserve controller battery. Avoid `--keep-connected` unless you
+  specifically need a persistent link, because it can increase battery drain.
+- If you know the controller MAC but discovery reports a different address type,
+  set `ble_address_type` to `public` or `random`.
+- The dev container MQTT service is usually `mqtt:1883` (not `1833`).
+- API encryption is supported with `esphome_noise_psk`; leave it empty only when
+  the proxy API is intentionally unencrypted.
 
 ### Home Assistant Entities
 
@@ -235,12 +288,14 @@ from before editing, without connecting to the controller.
 By default, the bridge connects over BLE when a command or refresh is needed.
 After a successful setting change it keeps the connection open for 120 seconds
 to make follow-up commands faster, then disconnects to conserve controller
-battery. Relevant settings are:
+battery. This is the recommended mode for battery-powered controllers. Relevant
+settings are:
 
-- `idle_grace`: seconds to retain the connection after a command; use `0` to
-  disconnect immediately.
+- `idle_grace`: seconds to retain the connection after a command; default is
+  120. Use `0` to disconnect immediately.
 - `poll_interval`: background refresh interval in seconds; `0` disables it.
-- `keep_connected`: retain the BLE connection between operations.
+- `keep_connected`: retain the BLE connection between operations. Not
+  recommended for normal use because it can drain the controller battery faster.
 - `initial_refresh`: load status and programs when the bridge starts.
 - `ble_connect_timeout`: connection timeout for weak BLE signals.
 
