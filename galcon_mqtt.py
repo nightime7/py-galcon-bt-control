@@ -33,25 +33,23 @@ import argparse
 import asyncio
 import json
 import os
-import queue
 import sys
-import threading
 import time
-from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import paho.mqtt.client as mqtt
 
 from control_galcon import (
     APP_VERSION,
-    CHAR_COMMAND,
     CHAR_POLL,
     CHAR_STATUS,
     CHAR_VALVE,
     DAY_NAMES,
     DEFAULT_SEASONAL_PERCENT,
     GITHUB_REPO,
+    NAME_HINT,
     REPAIR_HINT,
     SEASONAL_DISABLED_PERCENT,
     SERVICE_UUID,
@@ -66,7 +64,6 @@ from control_galcon import (
     decode_seasonal_percent,
     find_device,
     load_saved_mac,
-    load_saved_pin,
     modify_schedule,
     read_schedule,
     write_char,
@@ -80,6 +77,10 @@ DEFAULT_IDLE_GRACE = 120
 DEFAULT_BLE_CONNECT_TIMEOUT = 60
 BLE_IDLE_KEEPALIVE_INTERVAL = 15
 DEFAULT_MANUAL_DURATION = 1
+DEFAULT_BLE_BACKEND = "local"
+DEFAULT_ESPHOME_PORT = 6053
+DEFAULT_BLE_ADDRESS_TYPE = "auto"
+DEFAULT_ESPHOME_SCAN_MODE = "active"
 WEEKDAY_SLUGS = tuple(name.lower() for name in DAY_NAMES)
 APP_CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Galcon GL6100 Control"
 MQTT_CONFIG_PATH = APP_CONFIG_DIR / "galcon_mqtt.json"
@@ -119,13 +120,13 @@ def apply_program_changes(record, changes):
     weekdays = changes.get("weekdays")
     if weekdays is not None:
         if not isinstance(weekdays, dict):
-            raise ValueError("weekdays must be a JSON object")
+            raise TypeError("weekdays must be a JSON object")
         days_mask = int(changes.get("days", record[4])) & 0x7F
         for day, enabled in weekdays.items():
             if day not in WEEKDAY_SLUGS:
                 raise ValueError(f"unknown weekday: {day}")
             if not isinstance(enabled, bool):
-                raise ValueError("weekday values must be true or false")
+                raise TypeError("weekday values must be true or false")
             bit = 1 << WEEKDAY_SLUGS.index(day)
             days_mask = days_mask | bit if enabled else days_mask & ~bit
         kwargs["days_mask"] = days_mask
@@ -136,7 +137,7 @@ def apply_program_changes(record, changes):
             raise ValueError("windows must be a JSON array")
         for window_changes in windows:
             if not isinstance(window_changes, dict):
-                raise ValueError("each windows item must be a JSON object")
+                raise TypeError("each windows item must be a JSON object")
             updated = apply_program_changes(updated, window_changes)
         return updated
 
@@ -198,6 +199,78 @@ def build_zone_command_payload(zone, value, default_minutes=1):
     return build_open_payload(zone, minutes), minutes
 
 
+class LocalBleBackend:
+    name = "local"
+
+    def __init__(self, args, log=None):
+        self.args = args
+        self._log = log or (lambda _msg: None)
+
+    async def start(self):
+        return None
+
+    async def stop(self):
+        return None
+
+    async def find_device(self, scan_time, mac=None):
+        return await find_device(scan_time, mac=mac)
+
+    def create_client(self, device, timeout, disconnected_callback):
+        return __import__("bleak", fromlist=["BleakClient"]).BleakClient(
+            device,
+            timeout=timeout,
+            disconnected_callback=disconnected_callback,
+            services=[SERVICE_UUID],
+            winrt={"use_cached_services": False},
+        )
+
+
+class EsphomeBleBackend:
+    name = "esphome"
+
+    def __init__(self, args, log=None):
+        self.args = args
+        self._log = log or (lambda _msg: None)
+        try:
+            from esphome_ble import EsphomeBleProxy
+        except Exception as exc:
+            raise RuntimeError(
+                "ESPHome proxy backend requires aioesphomeapi and Python 3.11+. "
+                "Install requirements.txt before using --ble-backend esphome."
+            ) from exc
+        self._proxy = EsphomeBleProxy(
+            host=args.esphome_host,
+            port=args.esphome_port,
+            noise_psk=getattr(args, "esphome_noise_psk", None) or None,
+            password=getattr(args, "esphome_password", None) or None,
+            name_hint=NAME_HINT,
+            address_type=getattr(args, "ble_address_type", DEFAULT_BLE_ADDRESS_TYPE),
+            scan_mode=getattr(args, "esphome_scan_mode", DEFAULT_ESPHOME_SCAN_MODE),
+            log=self._log,
+        )
+
+    async def start(self):
+        await self._proxy.start()
+
+    async def stop(self):
+        await self._proxy.stop()
+
+    async def find_device(self, scan_time, mac=None):
+        return await self._proxy.find_device(scan_time, mac=mac)
+
+    def create_client(self, device, timeout, disconnected_callback):
+        return self._proxy.create_client(device, timeout=timeout, disconnected_callback=disconnected_callback)
+
+
+def _create_ble_backend(args, log=None):
+    backend = getattr(args, "ble_backend", DEFAULT_BLE_BACKEND)
+    if backend == "local":
+        return LocalBleBackend(args, log=log)
+    if backend == "esphome":
+        return EsphomeBleBackend(args, log=log)
+    raise ValueError(f"unknown BLE backend: {backend!r}")
+
+
 class GalconMqttBridge:
     def __init__(self, args):
         self.args = args
@@ -208,6 +281,7 @@ class GalconMqttBridge:
         self.ble_state = "disconnected"
         self.state_change_callback = None
         self.log_callback = None
+        self.ble_backend = _create_ble_backend(args, log=self.log)
         self.device = None
         self.status = bytes([0xFF]) + bytes(19)
         self.programs = {}
@@ -244,7 +318,8 @@ class GalconMqttBridge:
             try:
                 self.log_callback(line)
             except Exception:  # noqa: BLE001
-                pass
+                # Keep bridge alive if UI callback breaks.
+                self.log_callback = None
         if sys.stdout is not None:
             print(line, flush=True)
 
@@ -252,6 +327,8 @@ class GalconMqttBridge:
         return f"{self.prefix}/{suffix}"
 
     async def start(self):
+        self.log(f"BLE backend: {self.ble_backend.name}")
+        await self.ble_backend.start()
         self._start_mqtt()
         try:
             await asyncio.wait_for(self.mqtt_connected.wait(), self.args.mqtt_timeout)
@@ -470,12 +547,10 @@ class GalconMqttBridge:
             try:
                 self.device = self.last_device
                 self._set_ble_state("connecting")
-                self.client = __import__("bleak", fromlist=["BleakClient"]).BleakClient(
+                self.client = self.ble_backend.create_client(
                     self.device,
                     timeout=self.args.ble_connect_timeout,
                     disconnected_callback=self._on_ble_disconnected,
-                    services=[SERVICE_UUID],
-                    winrt=dict(use_cached_services=False),
                 )
                 await self.client.connect()
             except Exception:  # noqa: BLE001
@@ -484,19 +559,17 @@ class GalconMqttBridge:
 
         if self.client is None:
             self._set_ble_state("scanning")
-            self.device = await find_device(self.args.scan_time, mac=mac)
+            self.device = await self.ble_backend.find_device(self.args.scan_time, mac=mac)
             if self.device is None:
                 raise RuntimeError("Controller not found; press a controller button to wake it")
             self.last_device = self.device
             self._set_ble_state("connecting")
             last_error = None
             for attempt in range(2):
-                self.client = __import__("bleak", fromlist=["BleakClient"]).BleakClient(
+                self.client = self.ble_backend.create_client(
                     self.device,
                     timeout=self.args.ble_connect_timeout,
                     disconnected_callback=self._on_ble_disconnected,
-                    services=[SERVICE_UUID],
-                    winrt=dict(use_cached_services=False),
                 )
                 try:
                     await self.client.connect()
@@ -507,6 +580,7 @@ class GalconMqttBridge:
                     if attempt == 0:
                         self.log("BLE connect timed out/failed; retrying the discovered device...")
             else:
+                assert last_error is not None
                 raise last_error
         await self.client.start_notify(CHAR_STATUS, self._on_status_notify)
         self._set_ble_state("connected")
@@ -796,7 +870,7 @@ class GalconMqttBridge:
         except json.JSONDecodeError as exc:
             raise ValueError(f"program command must be JSON: {exc}") from exc
         if not isinstance(changes, dict):
-            raise ValueError("program command must be a JSON object")
+            raise TypeError("program command must be a JSON object")
         raw_record = changes.get("record")
         if raw_record is not None:
             try:
@@ -1435,6 +1509,10 @@ class GalconMqttBridge:
             except asyncio.CancelledError:
                 pass
         await self._disconnect_ble()
+        try:
+            await self.ble_backend.stop()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"BLE backend stop failed: {exc}")
         if self.http_server:
             self.http_server.close()
             await self.http_server.wait_closed()
@@ -1457,6 +1535,25 @@ def main():
     parser.add_argument("--http-port", type=int, help="Optional local HTTP API port; 0 disables it")
     parser.add_argument("--prefix")
     parser.add_argument("--mac")
+    parser.add_argument(
+        "--ble-backend",
+        choices=("local", "esphome"),
+        help="BLE backend: local bleak (default) or esphome proxy",
+    )
+    parser.add_argument("--esphome-host", help="ESPHome proxy host/IP when --ble-backend esphome")
+    parser.add_argument("--esphome-port", type=int, help="ESPHome Native API port (default 6053)")
+    parser.add_argument("--esphome-noise-psk", help="ESPHome API encryption key (optional)")
+    parser.add_argument("--esphome-password", help="ESPHome legacy API password (optional)")
+    parser.add_argument(
+        "--ble-address-type",
+        choices=("auto", "public", "random"),
+        help="BLE address type for ESPHome backend (default auto)",
+    )
+    parser.add_argument(
+        "--esphome-scan-mode",
+        choices=("active", "passive"),
+        help="ESPHome scanner mode while discovering (default active)",
+    )
     parser.add_argument("--scan-time", type=float)
     parser.add_argument(
         "--poll-interval",
@@ -1501,6 +1598,13 @@ def main():
         "http_port",
         "prefix",
         "mac",
+        "ble_backend",
+        "esphome_host",
+        "esphome_port",
+        "esphome_noise_psk",
+        "esphome_password",
+        "ble_address_type",
+        "esphome_scan_mode",
         "scan_time",
         "poll_interval",
         "keep_connected",
@@ -1518,6 +1622,13 @@ def main():
     args.http_host = args.http_host or "127.0.0.1"
     args.http_port = args.http_port if args.http_port is not None else 0
     args.prefix = args.prefix or DEFAULT_PREFIX
+    args.ble_backend = (args.ble_backend or DEFAULT_BLE_BACKEND).lower()
+    args.esphome_host = args.esphome_host or ""
+    args.esphome_port = int(args.esphome_port) if args.esphome_port is not None else DEFAULT_ESPHOME_PORT
+    args.esphome_noise_psk = args.esphome_noise_psk or ""
+    args.esphome_password = args.esphome_password or ""
+    args.ble_address_type = (args.ble_address_type or DEFAULT_BLE_ADDRESS_TYPE).lower()
+    args.esphome_scan_mode = (args.esphome_scan_mode or DEFAULT_ESPHOME_SCAN_MODE).lower()
     args.scan_time = args.scan_time if args.scan_time is not None else 60.0
     args.poll_interval = args.poll_interval if args.poll_interval is not None else DEFAULT_POLL_INTERVAL
     args.keep_connected = bool(args.keep_connected)
@@ -1531,6 +1642,16 @@ def main():
         parser.error("--ble-connect-timeout must be positive")
     args.initial_refresh = args.initial_refresh if args.initial_refresh is not None else True
     args.reconnect_delay = args.reconnect_delay if args.reconnect_delay is not None else 10.0
+    if args.ble_backend not in {"local", "esphome"}:
+        parser.error("--ble-backend must be local or esphome")
+    if args.ble_address_type not in {"auto", "public", "random"}:
+        parser.error("--ble-address-type must be auto, public, or random")
+    if args.esphome_scan_mode not in {"active", "passive"}:
+        parser.error("--esphome-scan-mode must be active or passive")
+    if args.esphome_port <= 0:
+        parser.error("--esphome-port must be positive")
+    if args.ble_backend == "esphome" and not args.esphome_host:
+        parser.error("--esphome-host is required when --ble-backend esphome")
     if not args.mqtt_host:
         parser.error("--mqtt-host is required (or set mqtt_host in galcon_mqtt.json)")
 
