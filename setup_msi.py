@@ -24,7 +24,7 @@ from cx_Freeze import Executable, setup
 from cx_Freeze.command.bdist_msi import Binary, PyDialog, add_data, bdist_msi
 
 sys.path.insert(0, str(Path(__file__).parent))
-from control_galcon import APP_VERSION  # noqa: E402
+from control_galcon import APP_VERSION
 
 VERSION = APP_VERSION
 PRODUCT_NAME = "Galcon GL6100 Control"
@@ -146,9 +146,21 @@ include_files = [
 ]
 
 build_exe_options = {
-    "packages": ["asyncio", "bleak", "paho", "pystray", "PIL", "tkinter", "queue", "threading", "json"],
+    "packages": [
+        "asyncio",
+        "bleak",
+        "paho",
+        "pystray",
+        "PIL",
+        "tkinter",
+        "queue",
+        "threading",
+        "json",
+        "aioesphomeapi",
+    ],
     "includes": [
         "control_galcon",
+        "esphome_ble",
         "http",
         "http.client",
         "PIL.Image",
