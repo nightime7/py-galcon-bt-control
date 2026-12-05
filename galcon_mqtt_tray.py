@@ -16,12 +16,16 @@ import pystray
 from PIL import Image, ImageTk
 
 from galcon_mqtt import (
+    DEFAULT_BLE_ADDRESS_TYPE,
+    DEFAULT_BLE_BACKEND,
     DEFAULT_BLE_CONNECT_TIMEOUT,
+    DEFAULT_ESPHOME_PORT,
+    DEFAULT_ESPHOME_SCAN_MODE,
     DEFAULT_IDLE_GRACE,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PREFIX,
-    GalconMqttBridge,
     MQTT_CONFIG_PATH,
+    GalconMqttBridge,
     load_mqtt_config,
 )
 
@@ -98,6 +102,13 @@ def build_args(argv=None):
     parser.add_argument("--http-port", type=int)
     parser.add_argument("--prefix")
     parser.add_argument("--mac")
+    parser.add_argument("--ble-backend")
+    parser.add_argument("--esphome-host")
+    parser.add_argument("--esphome-port", type=int)
+    parser.add_argument("--esphome-noise-psk")
+    parser.add_argument("--esphome-password")
+    parser.add_argument("--ble-address-type")
+    parser.add_argument("--esphome-scan-mode")
     parser.add_argument("--scan-time", type=float)
     parser.add_argument("--poll-interval", type=float)
     parser.add_argument("--keep-connected", action="store_true", default=None)
@@ -120,6 +131,13 @@ def build_args(argv=None):
     args.http_host = args.http_host or "127.0.0.1"
     args.http_port = args.http_port if args.http_port is not None else 0
     args.prefix = args.prefix or DEFAULT_PREFIX
+    args.ble_backend = (args.ble_backend or DEFAULT_BLE_BACKEND).lower()
+    args.esphome_host = args.esphome_host or ""
+    args.esphome_port = int(args.esphome_port) if args.esphome_port is not None else DEFAULT_ESPHOME_PORT
+    args.esphome_noise_psk = args.esphome_noise_psk or ""
+    args.esphome_password = args.esphome_password or ""
+    args.ble_address_type = (args.ble_address_type or DEFAULT_BLE_ADDRESS_TYPE).lower()
+    args.esphome_scan_mode = (args.esphome_scan_mode or DEFAULT_ESPHOME_SCAN_MODE).lower()
     args.scan_time = args.scan_time if args.scan_time is not None else 60.0
     args.poll_interval = args.poll_interval if args.poll_interval is not None else DEFAULT_POLL_INTERVAL
     args.keep_connected = bool(args.keep_connected)
