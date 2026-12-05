@@ -3,3 +3,4 @@ bleak
 paho-mqtt
 pystray
 Pillow
+aioesphomeapi>=46.33.0; python_version >= "3.11"
