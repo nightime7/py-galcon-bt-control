@@ -58,7 +58,7 @@ Get-FileHash .\GalconGL6100Control-<version>-x64.msi -Algorithm SHA256
 Requirements:
 
 - Windows with Bluetooth LE support
-- Python 3.10 or newer
+- Python 3.11 or newer
 
 ```powershell
 python -m venv .venv
