@@ -162,6 +162,8 @@ MQTT Discovery creates:
   enabled window in that zone
 - Pending enable, hour, and minute inputs for four program windows per zone,
   with per-zone buttons to apply or discard all pending program values
+- A pending-changes binary sensor for each zone and for device settings, on
+  while staged edits await **Apply** and off after **Apply** or **Discard**
 - Pending seasonal-adjustment percentage and rain-off controls, a
   disable-only seasonal status switch, and device-level buttons to apply or
   discard those changes
@@ -229,6 +231,14 @@ changes** button to write all pending values in one read-modify-write operation.
 Pending values are kept after a failed commit so the operation can be retried.
 Press **Discard pending changes** to restore every staged entity to its value
 from before editing, without connecting to the controller.
+
+Pending state is also published for automations: `zone/{zone}/program/pending`
+and `device/program/pending` retain `ON` while any edits are staged and switch
+to `OFF` after **Apply** or **Discard** (or at bridge startup when nothing is
+staged). Home Assistant exposes them as the **Pending program changes** and
+**Pending device changes** binary sensors. Because a staged value is recorded
+even when it matches the controller's current value, the flag follows staged
+edits rather than a value-by-value comparison.
 
 ### Connection Behavior
 

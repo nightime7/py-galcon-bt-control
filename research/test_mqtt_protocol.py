@@ -212,6 +212,14 @@ async def main():
     assert device_commit["command_topic"] == "test/device/program/commit"
     device_discard = discovery["homeassistant/button/test/device_program_discard/config"]
     assert device_discard["command_topic"] == "test/device/program/discard"
+    device_pending = discovery["homeassistant/binary_sensor/test/device_program_pending/config"]
+    assert device_pending["state_topic"] == "test/device/program/pending"
+    assert device_pending["payload_on"] == "ON"
+    assert device_pending["payload_off"] == "OFF"
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/device/program/pending"] == "OFF"
+    for zone in range(1, 5):
+        assert latest[f"test/zone/{zone}/program/pending"] == "OFF"
     for zone in range(1, 5):
         manual_duration_topic = f"homeassistant/number/test/zone_{zone}_manual_duration/config"
         manual_duration = discovery[manual_duration_topic]
@@ -227,6 +235,10 @@ async def main():
         assert duration["command_topic"] == f"{pending_duration}/set"
         assert duration["max"] == 600
         assert "command_template" not in duration
+        pending_flag = discovery[f"homeassistant/binary_sensor/test/zone_{zone}_program_pending/config"]
+        assert pending_flag["state_topic"] == f"test/zone/{zone}/program/pending"
+        assert pending_flag["payload_on"] == "ON"
+        assert pending_flag["payload_off"] == "OFF"
         old_duration_topic = f"homeassistant/sensor/test/zone_{zone}_program_duration/config"
         assert any(topic == old_duration_topic and payload == "" for topic, payload, _kwargs in bridge.mqtt.messages)
         commit_topic = f"homeassistant/button/test/zone_{zone}_program_commit/config"
@@ -270,6 +282,8 @@ async def main():
     assert len(bridge.ble_writes) == device_writes
     assert bridge.pending_seasonal_percent == 30
     assert bridge.pending_rainoff_days == 4
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/device/program/pending"] == "ON"
     controller_status = bytearray(live_status)
     controller_status[16] = SEASONAL_DISABLED_PERCENT
     bridge._publish_status(controller_status)
@@ -304,6 +318,7 @@ async def main():
     assert latest["test/device/seasonal"] == "100"
     assert latest["test/device/seasonal/enabled"] == "OFF"
     assert latest["test/device/rainoff"] == "0"
+    assert latest["test/device/program/pending"] == "OFF"
 
     rain_status = bytearray(controller_status)
     rain_status[12] = 1
@@ -322,6 +337,8 @@ async def main():
     assert bridge.seasonal_enabled is True
     assert bridge.rainoff_days == 4
     assert not bridge._has_pending_device_settings()
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/device/program/pending"] == "OFF"
 
     await bridge._handle_mqtt("test/device/seasonal/enabled/set", b"OFF")
     assert bridge.pending_seasonal_percent == 100
@@ -366,6 +383,8 @@ async def main():
         (3, "minute"): 45,
         (3, "enabled"): True,
     }
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/zone/2/program/pending"] == "ON"
     await bridge._handle_mqtt("test/zone/2/program/commit", b"commit")
     assert bridge.ble_connect_calls == before_pending + 1
     assert bridge.program_commands == [
@@ -388,6 +407,8 @@ async def main():
     assert 2 not in bridge.pending_duration_changes
     assert 2 not in bridge.pending_day_changes
     assert 2 not in bridge.pending_window_changes
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/zone/2/program/pending"] == "OFF"
     after_commit = bridge.ble_connect_calls
     await bridge._handle_mqtt("test/zone/2/program/commit", b"commit")
     assert bridge.ble_connect_calls == after_commit
@@ -403,6 +424,8 @@ async def main():
         raise AssertionError("failed commit did not raise")
     assert bridge.pending_duration_changes[4] == 30
     assert bridge.pending_day_changes[4] == {"friday": False}
+    latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
+    assert latest["test/zone/4/program/pending"] == "ON"
 
     bridge.program_error = None
     bridge.programs[1] = record
@@ -427,10 +450,11 @@ async def main():
     assert latest["test/zone/1/program/pending/window/1/enabled"] == "ON"
     assert latest["test/zone/1/program/pending/window/1/hour"] == "6"
     assert latest["test/zone/1/program/pending/window/1/minute"] == "0"
+    assert latest["test/zone/1/program/pending"] == "OFF"
     restored = bridge.mqtt.messages[before_discard_messages:]
     restored_topics = {topic for topic, _payload, _kwargs in restored}
-    assert len(restored_topics) == 20
-    assert all(topic.startswith("test/zone/1/program/pending/") for topic in restored_topics)
+    assert len(restored_topics) == 21
+    assert all(topic.startswith("test/zone/1/program/pending") for topic in restored_topics)
 
     print(f"MQTT command routing passed: {len(expected)} zone commands")
     print("Concurrent MQTT commands serialized: yes")
@@ -438,6 +462,7 @@ async def main():
     print("Home Assistant window controls: 48 discovery entities")
     print("Home Assistant weekday controls: 28 discovery entities")
     print("Home Assistant duration controls: 4 number entities")
+    print("Pending-change binary sensors: 4 zone + 1 device")
     print("Manual ON duration: per-zone value encoded in BLE bytes 3-5")
     print("Pending duration/day/window edits: staged until zone commit")
     print("Discard pending changes: restores pre-edit values without BLE")

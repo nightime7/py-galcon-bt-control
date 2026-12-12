@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added retained `zone/{zone}/program/pending` and `device/program/pending`
+  MQTT state topics, exposed as Home Assistant binary sensors, so automations
+  can tell when staged edits need to be applied or discarded. The flag stays
+  on after a failed apply and clears only after a successful apply or a
+  discard.
+
 ## 1.2.38 - 2026-11-06
 
 ### Added

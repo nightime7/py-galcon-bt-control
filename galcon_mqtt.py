@@ -11,6 +11,8 @@ State topics:
     galcon_gl6100/zone/1/state
     galcon_gl6100/zone/1/remaining
     galcon_gl6100/zone/1/program
+    galcon_gl6100/zone/1/program/pending  ON while staged program edits await commit
+    galcon_gl6100/device/program/pending  ON while staged device edits await commit
 
 Command topics:
     galcon_gl6100/zone/1/set       ON, OFF, or OPEN:5
@@ -832,6 +834,7 @@ class GalconMqttBridge:
         self.pending_seasonal_percent = value
         self._publish("device/seasonal", value)
         self._publish("device/seasonal/enabled", "OFF" if value == SEASONAL_DISABLED_PERCENT else "ON")
+        self._publish_pending_device_flag()
         self.log(f"Seasonal adjustment pending: {value}%")
 
     def _set_pending_seasonal_disabled(self, value):
@@ -850,10 +853,14 @@ class GalconMqttBridge:
             raise ValueError("rain-off days must be 0-255")
         self.pending_rainoff_days = value
         self._publish("device/rainoff", value)
+        self._publish_pending_device_flag()
         self.log(f"Rain off pending: {value} days")
 
     def _has_pending_device_settings(self):
         return self.pending_seasonal_percent is not None or self.pending_rainoff_days is not None
+
+    def _publish_pending_device_flag(self):
+        self._publish("device/program/pending", "ON" if self._has_pending_device_settings() else "OFF")
 
     def _publish_device_setting_states(self):
         seasonal = self.pending_seasonal_percent if self.pending_seasonal_percent is not None else self.seasonal_percent
@@ -861,6 +868,7 @@ class GalconMqttBridge:
         self._publish("device/seasonal", seasonal)
         self._publish("device/seasonal/enabled", "OFF" if seasonal == SEASONAL_DISABLED_PERCENT else "ON")
         self._publish("device/rainoff", rainoff)
+        self._publish_pending_device_flag()
 
     def _discard_pending_device_settings(self):
         had_changes = self._has_pending_device_settings()
@@ -917,6 +925,7 @@ class GalconMqttBridge:
         changes = self.pending_window_changes.setdefault(zone, {})
         changes[(window, field)] = value
         self._publish(f"zone/{zone}/program/pending/window/{window}/{field}", published_value)
+        self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} window {window} {field} pending: {published_value}")
 
     def _set_pending_duration(self, zone, value):
@@ -928,6 +937,7 @@ class GalconMqttBridge:
         self._capture_pending_program_baseline(zone)
         self.pending_duration_changes[zone] = value
         self._publish(f"zone/{zone}/program/pending/duration", value)
+        self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} duration pending: {value} minutes")
 
     def _set_pending_day(self, zone, day, value):
@@ -943,6 +953,7 @@ class GalconMqttBridge:
         self._capture_pending_program_baseline(zone)
         self.pending_day_changes.setdefault(zone, {})[day] = enabled
         self._publish(f"zone/{zone}/program/pending/day/{day}", "ON" if enabled else "OFF")
+        self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} {day} pending: {'ON' if enabled else 'OFF'}")
 
     def _has_pending_program_changes(self, zone):
@@ -951,6 +962,9 @@ class GalconMqttBridge:
             or zone in self.pending_duration_changes
             or bool(self.pending_window_changes.get(zone))
         )
+
+    def _publish_pending_program_flag(self, zone):
+        self._publish(f"zone/{zone}/program/pending", "ON" if self._has_pending_program_changes(zone) else "OFF")
 
     def _capture_pending_program_baseline(self, zone):
         if zone not in self.pending_program_baselines:
@@ -969,6 +983,7 @@ class GalconMqttBridge:
             self._publish_pending_program_states(zone, record)
         else:
             self._clear_pending_program_states(zone)
+        self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} pending program changes {'discarded' if had_changes else 'already clear'}")
 
     async def _commit_pending_program(self, zone):
@@ -996,6 +1011,7 @@ class GalconMqttBridge:
         record = self.programs.get(zone)
         if record is not None:
             self._publish_pending_program_states(zone, record)
+        self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} pending program changes committed")
 
     async def _confirm_program_save(self, zone, requested):
@@ -1057,6 +1073,7 @@ class GalconMqttBridge:
                 if field == "enabled":
                     value = "ON" if value else "OFF"
                 self._publish(f"zone/{zone}/program/pending/window/{window}/{field}", value)
+        self._publish_pending_program_flag(zone)
 
     def _clear_pending_program_states(self, zone):
         for day in WEEKDAY_SLUGS:
@@ -1065,6 +1082,7 @@ class GalconMqttBridge:
         for window in range(1, 5):
             for field in ("enabled", "hour", "minute"):
                 self._publish(f"zone/{zone}/program/pending/window/{window}/{field}", "")
+        self._publish_pending_program_flag(zone)
 
     def _next_program_run(self, record):
         now = datetime.now().astimezone().replace(second=0, microsecond=0)
@@ -1256,6 +1274,16 @@ class GalconMqttBridge:
                 zd,
             )
             self._discovery(
+                "binary_sensor",
+                f"zone_{zone}_program_pending",
+                "Pending program changes",
+                f"zone/{zone}/program/pending",
+                None,
+                {"icon": "mdi:content-save-alert", "payload_on": "ON", "payload_off": "OFF"},
+                zd,
+            )
+            self._publish_pending_program_flag(zone)
+            self._discovery(
                 "number",
                 f"zone_{zone}_program_duration",
                 f"Zone {zone} program duration",
@@ -1364,6 +1392,15 @@ class GalconMqttBridge:
             "device/rainoff",
             "device/rainoff/set",
             {"min": 0, "max": 255, "step": 1, "unit_of_measurement": "d"},
+            device,
+        )
+        self._discovery(
+            "binary_sensor",
+            "device_program_pending",
+            "Pending device changes",
+            "device/program/pending",
+            None,
+            {"icon": "mdi:content-save-alert", "payload_on": "ON", "payload_off": "OFF"},
             device,
         )
         self._discovery(
