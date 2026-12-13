@@ -7,8 +7,25 @@
 - Added retained `zone/{zone}/program/pending` and `device/program/pending`
   MQTT state topics, exposed as Home Assistant binary sensors, so automations
   can tell when staged edits need to be applied or discarded. The flag stays
-  on after a failed apply and clears only after a successful apply or a
-  discard.
+  on after a failed apply and clears after a successful apply, a discard, or
+  reverting all staged values to their saved originals.
+- Thanks to [@elad-eyal](https://github.com/elad-eyal) for contributing the
+  pending-change indicators in
+  [PR #6](https://github.com/nightime7/py-galcon-bt-control/pull/6) and
+  collaborating on the follow-up improvements.
+
+### Fixed
+
+- Remove reverted zone and device settings from staged edits so pending flags
+  reflect actual differences from saved values. Preserve other outstanding
+  edits and avoid BLE writes when all changes have been reverted.
+- Republish all five pending flags before announcing online on MQTT reconnect,
+  including when the broker has lost retained state.
+
+### Testing
+
+- Added offline reconnect and device-write failure/retry regressions and CI
+  coverage for the MQTT command contract and status decoder.
 
 ## 1.2.38 - 2026-11-06
 

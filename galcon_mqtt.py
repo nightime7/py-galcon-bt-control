@@ -837,7 +837,7 @@ class GalconMqttBridge:
         value = int(value)
         if not 0 <= value <= 250 or value % 10:
             raise ValueError("seasonal adjustment must be 0-250 in 10% increments")
-        self.pending_seasonal_percent = value
+        self.pending_seasonal_percent = value if value != self.seasonal_percent else None
         self._publish("device/seasonal", value)
         self._publish("device/seasonal/enabled", "OFF" if value == SEASONAL_DISABLED_PERCENT else "ON")
         self._publish_pending_device_flag()
@@ -857,7 +857,7 @@ class GalconMqttBridge:
         value = int(value)
         if not 0 <= value <= 255:
             raise ValueError("rain-off days must be 0-255")
-        self.pending_rainoff_days = value
+        self.pending_rainoff_days = value if value != self.rainoff_days else None
         self._publish("device/rainoff", value)
         self._publish_pending_device_flag()
         self.log(f"Rain off pending: {value} days")
@@ -930,6 +930,7 @@ class GalconMqttBridge:
             published_value = value
         changes = self.pending_window_changes.setdefault(zone, {})
         changes[(window, field)] = value
+        self._prune_pending_program_changes(zone)
         self._publish(f"zone/{zone}/program/pending/window/{window}/{field}", published_value)
         self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} window {window} {field} pending: {published_value}")
@@ -942,6 +943,7 @@ class GalconMqttBridge:
             raise ValueError("program duration must be 0-600")
         self._capture_pending_program_baseline(zone)
         self.pending_duration_changes[zone] = value
+        self._prune_pending_program_changes(zone)
         self._publish(f"zone/{zone}/program/pending/duration", value)
         self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} duration pending: {value} minutes")
@@ -958,9 +960,39 @@ class GalconMqttBridge:
         enabled = normalized in ("ON", "TRUE", "1")
         self._capture_pending_program_baseline(zone)
         self.pending_day_changes.setdefault(zone, {})[day] = enabled
+        self._prune_pending_program_changes(zone)
         self._publish(f"zone/{zone}/program/pending/day/{day}", "ON" if enabled else "OFF")
         self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} {day} pending: {'ON' if enabled else 'OFF'}")
+
+    def _prune_pending_program_changes(self, zone):
+        record = self.pending_program_baselines.get(zone)
+        if record is None:
+            return
+        if self.pending_duration_changes.get(zone) == record[1] * 60 + record[2]:
+            self.pending_duration_changes.pop(zone, None)
+        days = self.pending_day_changes.get(zone, {})
+        for bit, day in enumerate(WEEKDAY_SLUGS):
+            if day in days and days[day] == bool(record[4] & (1 << bit)):
+                days.pop(day)
+        if not days:
+            self.pending_day_changes.pop(zone, None)
+        windows = self.pending_window_changes.get(zone, {})
+        for window, position in enumerate((5, 7, 9, 11), 1):
+            enabled = record[position] != 0xFF
+            actual = {
+                "enabled": enabled,
+                "hour": record[position] if enabled else 0,
+                "minute": record[position + 1] if enabled else 0,
+            }
+            for field, value in actual.items():
+                key = (window, field)
+                if key in windows and windows[key] == value:
+                    windows.pop(key)
+        if not windows:
+            self.pending_window_changes.pop(zone, None)
+        if not self._has_pending_program_changes(zone):
+            self.pending_program_baselines.pop(zone, None)
 
     def _has_pending_program_changes(self, zone):
         return (

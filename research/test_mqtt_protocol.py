@@ -79,6 +79,52 @@ class FakeMqtt:
         pass
 
 
+async def check_pending_reverts(args):
+    bridge = FakeBridge(args)
+    bridge.mqtt = FakeMqtt()
+    record = bytes((1, 0, 15, 0, 1, 6, 30, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0))
+    bridge.programs[1] = record
+    for suffix, changed, original in (
+        ("duration", "20", "15"),
+        ("day/sunday", "OFF", "ON"),
+        ("window/1/hour", "7", "6"),
+        ("window/1/minute", "45", "30"),
+        ("window/1/enabled", "OFF", "ON"),
+        ("window/2/enabled", "ON", "OFF"),
+    ):
+        topic = f"test/zone/1/program/pending/{suffix}/set"
+        await bridge._handle_mqtt(topic, changed.encode())
+        assert bridge._has_pending_program_changes(1), suffix
+        await bridge._handle_mqtt(topic, original.encode())
+        assert not bridge._has_pending_program_changes(1), suffix
+        assert 1 not in bridge.pending_program_baselines
+        assert bridge.mqtt.retained["test/zone/1/program/pending"] == "OFF"
+        await bridge._handle_mqtt(topic, original.encode())
+        assert not bridge._has_pending_program_changes(1), suffix
+    await bridge._handle_mqtt("test/zone/1/program/pending/duration/set", b"20")
+    await bridge._handle_mqtt("test/zone/1/program/pending/day/sunday/set", b"OFF")
+    await bridge._handle_mqtt("test/zone/1/program/pending/duration/set", b"15")
+    assert bridge._has_pending_program_changes(1)
+    assert 1 not in bridge.pending_duration_changes
+    await bridge._handle_mqtt("test/zone/1/program/pending/day/sunday/set", b"ON")
+    assert not bridge._has_pending_program_changes(1)
+    await bridge._handle_mqtt("test/zone/1/program/commit", b"commit")
+    assert not bridge.program_commands
+    bridge.seasonal_percent = 100
+    bridge.rainoff_days = 0
+    await bridge._handle_mqtt("test/device/seasonal/set", b"30")
+    await bridge._handle_mqtt("test/device/rainoff/set", b"4")
+    await bridge._handle_mqtt("test/device/seasonal/set", b"100")
+    assert bridge.pending_seasonal_percent is None
+    assert bridge._has_pending_device_settings()
+    await bridge._handle_mqtt("test/device/rainoff/set", b"0")
+    assert not bridge._has_pending_device_settings()
+    assert bridge.mqtt.retained["test/device/program/pending"] == "OFF"
+    await bridge._handle_mqtt("test/device/program/commit", b"commit")
+    assert bridge.ble_connect_calls == 0
+    assert not bridge.ble_writes
+
+
 async def check_pending_reconnect(args):
     bridge = FakeBridge(args)
     bridge.mqtt = FakeMqtt()
@@ -562,6 +608,7 @@ async def main():
     assert len(restored_topics) == 21
     assert all(topic.startswith("test/zone/1/program/pending") for topic in restored_topics)
 
+    await check_pending_reverts(args)
     await check_pending_reconnect(args)
     await check_pending_device_failures(args)
 
@@ -572,6 +619,7 @@ async def main():
     print("Home Assistant weekday controls: 28 discovery entities")
     print("Home Assistant duration controls: 4 number entities")
     print("Pending-change binary sensors: 4 zone + 1 device")
+    print("Reverted settings: flags clear only when all differing edits are removed, without BLE")
     print("MQTT reconnect: all pending flags restored before online, without BLE")
     print("Device write failures: seasonal, rain-off, and partial apply preserve edits for retry")
     print("Manual ON duration: per-zone value encoded in BLE bytes 3-5")
