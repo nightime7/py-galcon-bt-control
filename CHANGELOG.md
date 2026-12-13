@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.39 - 2026-12-13
 
 ### Added
 
