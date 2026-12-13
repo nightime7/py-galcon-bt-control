@@ -41,7 +41,7 @@ ROOT = Path(__file__).parent
 class GalconBdistMsi(bdist_msi):
     def run(self):
         if ARCH_TAG == "arm64":
-            msilib.Win64 = True
+            msilib.AMD64 = True
         super().run()
 
     def add_config(self):
