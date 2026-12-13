@@ -1,0 +1,6 @@
+target-version = "py310"
+line-length = 120
+[format]
+indent-style = "space"
+quote-style = "double"
+line-ending = "lf"

@@ -15,6 +15,12 @@ the battery and additional status-field decoding documented in
 worked protocol examples substantially accelerated the Home Assistant
 diagnostic support added in version 1.2.38.
 
+Special thanks to [@elad-eyal](https://github.com/elad-eyal) for contributing
+the Home Assistant pending-change indicators in
+[PR #6](https://github.com/nightime7/py-galcon-bt-control/pull/6), making it
+easier to see when zone programs and device settings need to be applied or
+discarded, and for collaborating on the follow-up improvements.
+
 ## What Is Included
 
 - `GalconControlGUI.exe` / `galcon_gui.py`: desktop control, live status,
@@ -162,6 +168,9 @@ MQTT Discovery creates:
   enabled window in that zone
 - Pending enable, hour, and minute inputs for four program windows per zone,
   with per-zone buttons to apply or discard all pending program values
+- A pending-changes binary sensor for each zone and for device settings, on
+  while staged values differ from saved settings and off after reverting,
+  **Apply**, or **Discard**
 - Pending seasonal-adjustment percentage and rain-off controls, a
   disable-only seasonal status switch, and device-level buttons to apply or
   discard those changes
@@ -229,6 +238,16 @@ changes** button to write all pending values in one read-modify-write operation.
 Pending values are kept after a failed commit so the operation can be retried.
 Press **Discard pending changes** to restore every staged entity to its value
 from before editing, without connecting to the controller.
+
+Pending state is also published for automations: `zone/{zone}/program/pending`
+and `device/program/pending` retain `ON` while any edits are staged and switch
+to `OFF` after **Apply** or **Discard** (or at bridge startup when nothing is
+staged). Home Assistant exposes them as the **Pending program changes** and
+**Pending device changes** binary sensors. Returning a field to its saved value
+removes that staged edit; the flag clears when no differing edits remain.
+Setting an already-saved value does not mark it pending. Zone comparisons use
+the program captured before editing. If that program has not been loaded, edits
+remain pending because the original values are unknown.
 
 ### Connection Behavior
 

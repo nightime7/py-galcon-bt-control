@@ -169,7 +169,7 @@ BATTERY_LOW_THRESHOLD_18V = 2947
 
 # After closing one member of a pair, the surviving zone can briefly use this
 # compact single-zone form with its countdown in bytes 5-6.
-TRANSITIONAL_ZONE_CODES = {0x0f: 1, 0x1f: 2, 0x2f: 3, 0x3f: 4}
+TRANSITIONAL_ZONE_CODES = {0x0F: 1, 0x1F: 2, 0x2F: 3, 0x3F: 4}
 
 
 def ts() -> str:
@@ -197,22 +197,19 @@ def decode_active_zones(value: bytes):
     if not value or len(value) < 7:
         return None
     status_byte = value[0]
-    if status_byte == 0xff:
+    if status_byte == 0xFF:
         return []
-    if status_byte & 0xf0 == 0xf0 and status_byte & 0x0f < 4:
-        zone = (status_byte & 0x0f) + 1
+    if status_byte & 0xF0 == 0xF0 and status_byte & 0x0F < 4:
+        zone = (status_byte & 0x0F) + 1
         return [(zone, value[2] * 60 + value[3])]
     if status_byte in TRANSITIONAL_ZONE_CODES:
         zone = TRANSITIONAL_ZONE_CODES[status_byte]
         return [(zone, value[5] * 60 + value[6])]
-    first_index, second_index = status_byte >> 4, status_byte & 0x0f
-    if (first_index == second_index and 0 < first_index < 4):
-        return [(first_index + 1, max(value[2] * 60 + value[3],
-                                      value[5] * 60 + value[6]))]
-    if (first_index < 4 and second_index < 4
-            and first_index != second_index):
-        return [(first_index + 1, value[2] * 60 + value[3]),
-                (second_index + 1, value[5] * 60 + value[6])]
+    first_index, second_index = status_byte >> 4, status_byte & 0x0F
+    if first_index == second_index and 0 < first_index < 4:
+        return [(first_index + 1, max(value[2] * 60 + value[3], value[5] * 60 + value[6]))]
+    if first_index < 4 and second_index < 4 and first_index != second_index:
+        return [(first_index + 1, value[2] * 60 + value[3]), (second_index + 1, value[5] * 60 + value[6])]
     return None
 
 
@@ -308,8 +305,7 @@ def decode_battery_status(status: bytes):
         return None
     level = int.from_bytes(status[10:12], "little")
     input_volts = 18 if status[1] & 0x40 else 9
-    threshold = (BATTERY_LOW_THRESHOLD_18V if input_volts == 18
-                 else BATTERY_LOW_THRESHOLD_9V)
+    threshold = BATTERY_LOW_THRESHOLD_18V if input_volts == 18 else BATTERY_LOW_THRESHOLD_9V
     return level, input_volts, threshold, level <= threshold
 
 
@@ -328,8 +324,7 @@ def decode_device_status_details(status: bytes):
         "valve_count": valve_counts[status[13] & 0x07],
         "supply_type": "DC" if status[13] & 0x08 else "AC",
         "firmware_version": status[14],
-        "signal_strength": status[15] - 256 if status[15] >= 128
-        else status[15],
+        "signal_strength": status[15] - 256 if status[15] >= 128 else status[15],
     }
 
 
@@ -347,12 +342,10 @@ def build_rainoff_payload(days: int) -> bytes:
     return bytes(frame)
 
 
-DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
-            "Friday", "Saturday"]
+DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 
-async def read_schedule(client, zone: int, label_prefix="", debug=False,
-                        display=True):
+async def read_schedule(client, zone: int, label_prefix="", debug=False, display=True):
     """
     Query zone N's 20-byte schedule record.
 
@@ -367,8 +360,7 @@ async def read_schedule(client, zone: int, label_prefix="", debug=False,
     value = None
     for attempt in range(4):
         try:
-            await client.write_gatt_char(CHAR_POLL, bytes([0x01, zone]),
-                                         response=True)
+            await client.write_gatt_char(CHAR_POLL, bytes([0x01, zone]), response=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[{ts()}] zone {zone} select failed: {exc}")
             return None
@@ -385,8 +377,7 @@ async def read_schedule(client, zone: int, label_prefix="", debug=False,
             break
         if attempt < 3:
             if debug:
-                print(f"[{ts()}] zone {zone} read returned stale/wrong data "
-                      f"(byte0={value[0]:#04x}), retrying...")
+                print(f"[{ts()}] zone {zone} read returned stale/wrong data (byte0={value[0]:#04x}), retrying...")
             await asyncio.sleep(0.3)
 
     if debug:
@@ -399,15 +390,15 @@ async def read_schedule(client, zone: int, label_prefix="", debug=False,
         cyclic = bool(days & 0x80)
         active = [DAY_NAMES[b] for b in range(7) if days & (1 << b)]
         total_minutes = value[1] * 60 + value[2]
-        print(f"       duration    : {value[1]}h{value[2]:02d}m "
-              f"({total_minutes} min total)")
+        print(f"       duration    : {value[1]}h{value[2]:02d}m ({total_minutes} min total)")
         if cyclic:
-            print(f"       mode        : CYCLIC (byte4={days:#04x}); "
-                  f"start-in={value[13]-0x80} days, "
-                  f"cadence=every {value[14]-0xC0} days")
+            print(
+                f"       mode        : CYCLIC (byte4={days:#04x}); "
+                f"start-in={value[13] - 0x80} days, "
+                f"cadence=every {value[14] - 0xC0} days"
+            )
         else:
-            print(f"       mode        : WEEKLY, days={days:#04x} "
-                  f"({', '.join(active) or 'none'})")
+            print(f"       mode        : WEEKLY, days={days:#04x} ({', '.join(active) or 'none'})")
         print(f"       window1     : {value[5]:02d}:{value[6]:02d}")
         print(f"       window2     : {value[7]:02d}:{value[8]:02d}")
         print(f"       window3     : {value[9]:02d}:{value[10]:02d}")
@@ -423,7 +414,7 @@ def _format_days(days: int) -> str:
 
 
 def _format_window(hour: int, minute: int) -> str:
-    if hour == 0xff:
+    if hour == 0xFF:
         return "off"
     if hour > 23 or minute > 59:
         return f"{hour:02x}:{minute:02x}"
@@ -440,22 +431,19 @@ def _schedule_row(zone: int, record: bytes) -> list[str]:
         mode = f"cyclic +{record[13] - 0x80}d/{record[14] - 0xC0}d"
     else:
         mode = _format_days(days)
-    windows = [_format_window(record[pos], record[pos + 1])
-               for pos in (5, 7, 9, 11)]
+    windows = [_format_window(record[pos], record[pos + 1]) for pos in (5, 7, 9, 11)]
     return [str(zone), f"{duration}m", mode, *windows]
 
 
 def print_program_windows(records: dict[int, bytes]):
-    headers = ["Zone", "Duration", "Days/Mode", "Window 1", "Window 2",
-               "Window 3", "Window 4"]
+    headers = ["Zone", "Duration", "Days/Mode", "Window 1", "Window 2", "Window 3", "Window 4"]
     rows = [_schedule_row(zone, records.get(zone)) for zone in range(1, 5)]
     widths = [len(header) for header in headers]
     for row in rows:
         widths = [max(width, len(cell)) for width, cell in zip(widths, row)]
 
     def line(parts):
-        return "  ".join(part.ljust(width)
-                         for part, width in zip(parts, widths))
+        return "  ".join(part.ljust(width) for part, width in zip(parts, widths))
 
     print(line(headers))
     print(line(["-" * width for width in widths]))
@@ -466,15 +454,14 @@ def print_program_windows(records: dict[int, bytes]):
 async def read_program_windows(client, debug=False):
     records = {}
     for zone in range(1, 5):
-        records[zone] = await read_schedule(client, zone, debug=debug,
-                                            display=False)
+        records[zone] = await read_schedule(client, zone, debug=debug, display=False)
     print_program_windows(records)
     return records
 
 
-def modify_schedule(record: bytes, duration_minutes=None, hour=None,
-                    minute=None, days_mask=None, cadence_days=None,
-                    start_in_days=None):
+def modify_schedule(
+    record: bytes, duration_minutes=None, hour=None, minute=None, days_mask=None, cadence_days=None, start_in_days=None
+):
     """
     Return a modified copy of a 20-byte schedule record with only the
     given fields changed, following the app's read-modify-write pattern.
@@ -505,7 +492,7 @@ def modify_schedule(record: bytes, duration_minutes=None, hour=None,
         if not (days_mask & 0x80):
             # Entering/staying WEEKLY: clear cyclic remnants, or the
             # device rejects the write outright.
-            out[11] = 0xff
+            out[11] = 0xFF
             out[12] = 0x00
             out[13] = 0x80
             out[14] = 0x00
@@ -522,8 +509,7 @@ def modify_schedule(record: bytes, duration_minutes=None, hour=None,
 
 async def write_schedule(client, zone: int, record: bytes, debug=False):
     """Save a (modified) 20-byte schedule record back to 20900101."""
-    return await write_char(client, CHAR_COMMAND, record,
-                            f"SAVE zone {zone} schedule", debug=debug)
+    return await write_char(client, CHAR_COMMAND, record, f"SAVE zone {zone} schedule", debug=debug)
 
 
 async def find_device(scan_time: float, mac: str | None = None):
@@ -538,8 +524,7 @@ async def find_device(scan_time: float, mac: str | None = None):
 
     def cb(device, adv):
         name = device.name or adv.local_name or ""
-        if (mac and device.address.upper() == mac.upper()) \
-                or NAME_HINT in name.lower():
+        if (mac and device.address.upper() == mac.upper()) or NAME_HINT in name.lower():
             holder["dev"] = device
             holder["rssi"] = adv.rssi
             found.set()
@@ -589,10 +574,13 @@ async def quick_connect(mac: str, timeout: float, disconnected_callback=None):
     only helps when the device was already seen very recently (e.g. by a
     scan earlier in the same process). Opt-in only; see --quick-connect.
     """
-    client = BleakClient(mac, timeout=timeout,
-                         disconnected_callback=disconnected_callback,
-                         services=[SERVICE_UUID],
-                         winrt=dict(use_cached_services=True))
+    client = BleakClient(
+        mac,
+        timeout=timeout,
+        disconnected_callback=disconnected_callback,
+        services=[SERVICE_UUID],
+        winrt=dict(use_cached_services=True),
+    )
     await client.connect()
     return client
 
@@ -604,8 +592,7 @@ async def write_char(client, uuid, payload, label, debug=False):
         try:
             await client.write_gatt_char(uuid, payload, response=with_response)
             if debug:
-                print(f"[{ts()}] {label}: wrote {hexdump(payload)}"
-                      f"{'' if with_response else ' (no response)'}")
+                print(f"[{ts()}] {label}: wrote {hexdump(payload)}{'' if with_response else ' (no response)'}")
             return True
         except Exception as exc:  # noqa: BLE001
             last = exc
@@ -630,13 +617,10 @@ async def enroll_controller(client, pin_timeout=30.0, debug=False):
     """Run the application-level enrollment exchange."""
     await client.write_gatt_char(CHAR_POLL, STATUS_POLL, response=True)
     if debug:
-        print(f"[{ts()}] enrollment probe: wrote {hexdump(STATUS_POLL)} to "
-              "20900106")
+        print(f"[{ts()}] enrollment probe: wrote {hexdump(STATUS_POLL)} to 20900106")
     print("Watch the controller display for a four-digit PIN.")
     try:
-        pin = await asyncio.wait_for(
-            asyncio.to_thread(input, "Enter the displayed PIN: "),
-            timeout=pin_timeout)
+        pin = await asyncio.wait_for(asyncio.to_thread(input, "Enter the displayed PIN: "), timeout=pin_timeout)
     except asyncio.TimeoutError:
         print(f"No PIN entered within {pin_timeout:.0f} seconds.")
         return False
@@ -646,8 +630,7 @@ async def enroll_controller(client, pin_timeout=30.0, debug=False):
         print("PIN must be exactly four digits.")
         return False
 
-    return await write_char(client, CHAR_PIN, pin_to_bytes(pin),
-                            "enrollment PIN", debug=debug)
+    return await write_char(client, CHAR_PIN, pin_to_bytes(pin), "enrollment PIN", debug=debug)
 
 
 class StatusCache:
@@ -734,7 +717,7 @@ def decode_status(value: bytes, debug=False):
     """
     if len(value) < 20:
         return
-    
+
     status_byte = value[0]
     zone_times = decode_active_zones(value)
     active_zones = None if zone_times is None else [zone for zone, _ in zone_times]
@@ -745,12 +728,12 @@ def decode_status(value: bytes, debug=False):
         status_str = "ZONES " + ",".join(map(str, active_zones)) + " RUNNING"
     else:
         status_str = f"ACTIVE (unknown status byte: {status_byte:#04x})"
-    
+
     # Print formatted output with proper alignment
     print(f"       ╔{'═' * 40}╗")
     print(f"       ║ STATUS: {status_str:<31}║")
     print(f"       ╠{'═' * 40}╣")
-    
+
     if zone_times:
         for zone, total_seconds in zone_times:
             mins, secs = divmod(total_seconds, 60)
@@ -759,20 +742,18 @@ def decode_status(value: bytes, debug=False):
 
     seasonal_percent = decode_seasonal_percent(value)
     if seasonal_percent is not None:
-        seasonal_state = ("off" if seasonal_percent ==
-                          SEASONAL_DISABLED_PERCENT else "on")
+        seasonal_state = "off" if seasonal_percent == SEASONAL_DISABLED_PERCENT else "on"
         seasonal_str = f"Seasonal: {seasonal_percent}% ({seasonal_state})"
         print(f"       ║ {seasonal_str:<39}║")
 
     battery = decode_battery_status(value)
     if battery is not None:
         level, input_volts, threshold, is_low = battery
-        battery_str = (f"Battery: {level} raw ({input_volts} V, "
-                       f"{'LOW' if is_low else 'OK'})")
+        battery_str = f"Battery: {level} raw ({input_volts} V, {'LOW' if is_low else 'OK'})"
         print(f"       ║ {battery_str:<39}║")
-    
+
     print(f"       ╚{'═' * 40}╝")
-    
+
     if debug:
         print(f"       [DEBUG] Raw hex: {hexdump(value)}")
         print(f"       [DEBUG] byte0={value[0]:#04x}, bytes[2:4]={value[2]:#04x} {value[3]:#04x}")
@@ -819,8 +800,7 @@ async def close_zone(client, zone, debug=False, status_cache=None):
     the zone as running - the device needs a moment to update - so poll a
     few times before reporting the final state.
     """
-    ok = await write_char(client, CHAR_VALVE, build_close_payload(zone),
-                          f"CLOSE zone {zone}", debug=debug)
+    ok = await write_char(client, CHAR_VALVE, build_close_payload(zone), f"CLOSE zone {zone}", debug=debug)
     if not ok:
         return None
 
@@ -843,7 +823,7 @@ async def close_zone(client, zone, debug=False, status_cache=None):
             except Exception as exc:  # noqa: BLE001
                 print(f"[{ts()}] status read failed: {exc}")
                 break
-        if not value or value[0] == 0xff or (value[0] & 0x0f) + 1 != zone:
+        if not value or value[0] == 0xFF or (value[0] & 0x0F) + 1 != zone:
             break
 
     if value is None:
@@ -860,26 +840,28 @@ async def close_zone(client, zone, debug=False, status_cache=None):
     return value
 
 
-INTERACTIVE_HELP = "\n".join((
-    "Commands:",
-    "  open <zone> [minutes]         Open a zone (defaults from --zone/--minutes)",
-    "  close <zone>                  Close a zone",
-    "  status                        Read current status",
-    "  programs / windows            Show all zone program windows",
-    "  battery                       Read raw status/battery bytes",
-    "  schedule <zone>                Read a zone's schedule",
-    "  schedule <zone> key=value ...  Modify a zone's schedule, then save it.",
-    "                                  keys: duration (total minutes), hour,",
-    "                                  minute, days (bitmask, e.g. 0x7f for all",
-    "                                  days, or 0x80|N for cyclic mode), cadence",
-    "                                  (cyclic: run every N days), start-in",
-    "                                  (cyclic: first run in N days)",
-    "  seasonal <percent>            Set device-wide seasonal adjustment",
-    "  rainoff <days>                 Set device-wide rain-off (0 clears it)",
-    "  help                           Show this help",
-    "  quit / exit                    End the session",
-    "",
-))
+INTERACTIVE_HELP = "\n".join(
+    (
+        "Commands:",
+        "  open <zone> [minutes]         Open a zone (defaults from --zone/--minutes)",
+        "  close <zone>                  Close a zone",
+        "  status                        Read current status",
+        "  programs / windows            Show all zone program windows",
+        "  battery                       Read raw status/battery bytes",
+        "  schedule <zone>                Read a zone's schedule",
+        "  schedule <zone> key=value ...  Modify a zone's schedule, then save it.",
+        "                                  keys: duration (total minutes), hour,",
+        "                                  minute, days (bitmask, e.g. 0x7f for all",
+        "                                  days, or 0x80|N for cyclic mode), cadence",
+        "                                  (cyclic: run every N days), start-in",
+        "                                  (cyclic: first run in N days)",
+        "  seasonal <percent>            Set device-wide seasonal adjustment",
+        "  rainoff <days>                 Set device-wide rain-off (0 clears it)",
+        "  help                           Show this help",
+        "  quit / exit                    End the session",
+        "",
+    )
+)
 
 
 def _stdin_reader(line_queue):
@@ -973,23 +955,19 @@ async def interactive_session(client, args):
                 print("zone must be 1-4")
                 continue
             payload = build_open_payload(zone, minutes)
-            await write_char(client, CHAR_VALVE, payload,
-                             f"OPEN zone {zone} for {minutes} min", debug=args.debug)
+            await write_char(client, CHAR_VALVE, payload, f"OPEN zone {zone} for {minutes} min", debug=args.debug)
             await asyncio.sleep(1.0)
-            await read_status(client, "status after open", debug=args.debug,
-                              status_cache=args.status_cache)
+            await read_status(client, "status after open", debug=args.debug, status_cache=args.status_cache)
 
         elif cmd == "close":
             zone = int(parts[1]) if len(parts) > 1 else args.zone
             if not 1 <= zone <= 4:
                 print("zone must be 1-4")
                 continue
-            await close_zone(client, zone, debug=args.debug,
-                             status_cache=args.status_cache)
+            await close_zone(client, zone, debug=args.debug, status_cache=args.status_cache)
 
         elif cmd == "status":
-            await read_status(client, "status", debug=args.debug,
-                              status_cache=args.status_cache)
+            await read_status(client, "status", debug=args.debug, status_cache=args.status_cache)
 
         elif cmd in ("programs", "windows"):
             await read_program_windows(client, debug=args.debug)
@@ -1022,8 +1000,7 @@ async def interactive_session(client, args):
             new_record = modify_schedule(record, **kwargs)
             await write_schedule(client, zone, new_record, debug=args.debug)
             await asyncio.sleep(0.5)
-            await read_schedule(client, zone, label_prefix="confirm: ",
-                               debug=args.debug)
+            await read_schedule(client, zone, label_prefix="confirm: ", debug=args.debug)
 
         elif cmd == "seasonal":
             if len(parts) < 2:
@@ -1035,8 +1012,7 @@ async def interactive_session(client, args):
                 print("percent must be an integer")
                 continue
             payload = build_seasonal_payload(percent)
-            await write_char(client, CHAR_VALVE, payload,
-                             f"SEASONAL ADJUSTMENT {percent}%", debug=args.debug)
+            await write_char(client, CHAR_VALVE, payload, f"SEASONAL ADJUSTMENT {percent}%", debug=args.debug)
 
         elif cmd == "rainoff":
             if len(parts) < 2:
@@ -1048,8 +1024,7 @@ async def interactive_session(client, args):
                 print("days must be an integer")
                 continue
             payload = build_rainoff_payload(days)
-            await write_char(client, CHAR_VALVE, payload,
-                             f"RAIN OFF {days} days", debug=args.debug)
+            await write_char(client, CHAR_VALVE, payload, f"RAIN OFF {days} days", debug=args.debug)
 
         else:
             print("Unknown command. Type 'help' for the list of commands.")
@@ -1072,26 +1047,25 @@ async def run(args):
     client_cm = None
     if args.mac and args.quick_connect:
         try:
-            print(f"[{ts()}] Trying quick connect to {args.mac} "
-                  "(skipping scan)...")
-            quick_client = await quick_connect(args.mac, args.quick_timeout,
-                                               disconnected_callback=on_disconnect)
+            print(f"[{ts()}] Trying quick connect to {args.mac} (skipping scan)...")
+            quick_client = await quick_connect(args.mac, args.quick_timeout, disconnected_callback=on_disconnect)
             print(f"[{ts()}] Quick connect succeeded (skipped scan).")
             client_cm = _ConnectedClientCM(quick_client)
         except Exception as exc:  # noqa: BLE001
-            print(f"[{ts()}] Quick connect failed: {type(exc).__name__}: "
-                  f"{exc}. Falling back to scan.")
+            print(f"[{ts()}] Quick connect failed: {type(exc).__name__}: {exc}. Falling back to scan.")
 
     if client_cm is None:
         device = await find_device(args.scan_time, mac=args.mac)
         if device is None:
-            print("Valve not found. It advertises infrequently - try again, or "
-                  "press a button on the unit to wake it.")
+            print("Valve not found. It advertises infrequently - try again, or press a button on the unit to wake it.")
             return 1
-        client_cm = BleakClient(device, timeout=30.0,
-                                disconnected_callback=on_disconnect,
-                                services=[SERVICE_UUID],
-                                winrt=dict(use_cached_services=True))
+        client_cm = BleakClient(
+            device,
+            timeout=30.0,
+            disconnected_callback=on_disconnect,
+            services=[SERVICE_UUID],
+            winrt=dict(use_cached_services=True),
+        )
 
     status_cache = StatusCache()
     args.status_cache = status_cache
@@ -1109,16 +1083,14 @@ async def run(args):
         async with client_cm as client:
             print(f"[{ts()}] Connected.")
 
-            for uuid, callback in ((CHAR_COMMAND, on_notify),
-                                   (CHAR_STATUS, on_status_notify)):
+            for uuid, callback in ((CHAR_COMMAND, on_notify), (CHAR_STATUS, on_status_notify)):
                 try:
                     await client.start_notify(uuid, callback)
                 except Exception as exc:  # noqa: BLE001
                     print(f"[{ts()}] notify subscribe failed on {uuid[:8]}: {exc}")
 
             if args.enroll:
-                success = await enroll_controller(client, args.pin_timeout,
-                                                  debug=args.debug)
+                success = await enroll_controller(client, args.pin_timeout, debug=args.debug)
                 return 0 if success else 1
 
             # 1. Wake/refresh the device with the non-schedule status poll.
@@ -1134,15 +1106,15 @@ async def run(args):
                 if not args.pin:
                     print(f"[{ts()}] --send-pin needs --pin")
                 else:
-                    await write_char(client, CHAR_PIN, pin_to_bytes(args.pin), "pin",
-                                     debug=args.debug)
+                    await write_char(client, CHAR_PIN, pin_to_bytes(args.pin), "pin", debug=args.debug)
                     await asyncio.sleep(0.5)
 
             if args.debug:
                 try:
                     stored = bytes(await client.read_gatt_char(CHAR_PIN))
-                    print(f"[{ts()}] PIN register 20900105 = {hexdump(stored)}"
-                          f"  -> PIN {''.join(str(b) for b in stored)}")
+                    print(
+                        f"[{ts()}] PIN register 20900105 = {hexdump(stored)}  -> PIN {''.join(str(b) for b in stored)}"
+                    )
                 except Exception as exc:  # noqa: BLE001
                     print(f"[{ts()}] could not read PIN register: {exc}")
 
@@ -1156,44 +1128,53 @@ async def run(args):
                     return 1
 
                 if args.write_schedule:
-                    if not any(v is not None for v in
-                              (args.set_duration, args.set_hour, args.set_minute,
-                               args.set_days, args.set_cadence, args.set_start_in)):
-                        print(f"[{ts()}] --write-schedule needs at least one of "
-                              f"--set-duration / --set-hour / --set-minute / "
-                              f"--set-days / --set-cadence / --set-start-in")
+                    if not any(
+                        v is not None
+                        for v in (
+                            args.set_duration,
+                            args.set_hour,
+                            args.set_minute,
+                            args.set_days,
+                            args.set_cadence,
+                            args.set_start_in,
+                        )
+                    ):
+                        print(
+                            f"[{ts()}] --write-schedule needs at least one of "
+                            f"--set-duration / --set-hour / --set-minute / "
+                            f"--set-days / --set-cadence / --set-start-in"
+                        )
                         return 1
                     new_record = modify_schedule(
-                        record, duration_minutes=args.set_duration,
-                        hour=args.set_hour, minute=args.set_minute,
-                        days_mask=args.set_days, cadence_days=args.set_cadence,
-                        start_in_days=args.set_start_in)
+                        record,
+                        duration_minutes=args.set_duration,
+                        hour=args.set_hour,
+                        minute=args.set_minute,
+                        days_mask=args.set_days,
+                        cadence_days=args.set_cadence,
+                        start_in_days=args.set_start_in,
+                    )
                     await write_schedule(client, zone, new_record, debug=args.debug)
                     await asyncio.sleep(0.5)
-                    await read_schedule(client, zone, label_prefix="confirm: ",
-                                       debug=args.debug)
+                    await read_schedule(client, zone, label_prefix="confirm: ", debug=args.debug)
                 return 0
 
             if args.raw is not None:
                 payload = bytes.fromhex(args.raw)
                 await write_char(client, CHAR_VALVE, payload, "RAW", debug=args.debug)
                 await asyncio.sleep(1.0)
-                await read_status(client, "status after raw", debug=args.debug,
-                                  status_cache=args.status_cache)
+                await read_status(client, "status after raw", debug=args.debug, status_cache=args.status_cache)
                 if args.hold:
                     await asyncio.sleep(args.hold)
-                    await read_status(client, "status during hold", debug=args.debug,
-                                      status_cache=args.status_cache)
+                    await read_status(client, "status during hold", debug=args.debug, status_cache=args.status_cache)
                 return 0
 
             if args.status:
                 if args.hold:
                     await asyncio.sleep(args.hold)
-                    await read_status(client, "status after hold", debug=args.debug,
-                                      status_cache=args.status_cache)
+                    await read_status(client, "status after hold", debug=args.debug, status_cache=args.status_cache)
                 else:
-                    await read_status(client, "status", debug=args.debug,
-                                      status_cache=args.status_cache)
+                    await read_status(client, "status", debug=args.debug, status_cache=args.status_cache)
                 return 0
 
             if args.programs:
@@ -1206,37 +1187,32 @@ async def run(args):
 
             if args.set_seasonal is not None:
                 payload = build_seasonal_payload(args.set_seasonal)
-                await write_char(client, CHAR_VALVE, payload,
-                                 f"SEASONAL ADJUSTMENT {args.set_seasonal}%",
-                                 debug=args.debug)
+                await write_char(
+                    client, CHAR_VALVE, payload, f"SEASONAL ADJUSTMENT {args.set_seasonal}%", debug=args.debug
+                )
                 return 0
 
             if args.set_rainoff is not None:
                 payload = build_rainoff_payload(args.set_rainoff)
-                await write_char(client, CHAR_VALVE, payload,
-                                 f"RAIN OFF {args.set_rainoff} days",
-                                 debug=args.debug)
+                await write_char(client, CHAR_VALVE, payload, f"RAIN OFF {args.set_rainoff} days", debug=args.debug)
                 return 0
 
             # 3. Drive the valve.
             if args.open:
                 payload = build_open_payload(args.zone, args.minutes)
-                await write_char(client, CHAR_VALVE, payload,
-                                 f"OPEN zone {args.zone} for {args.minutes} min",
-                                 debug=args.debug)
+                await write_char(
+                    client, CHAR_VALVE, payload, f"OPEN zone {args.zone} for {args.minutes} min", debug=args.debug
+                )
                 await asyncio.sleep(1.0)
-                await read_status(client, "status after open", debug=args.debug,
-                                  status_cache=args.status_cache)
+                await read_status(client, "status after open", debug=args.debug, status_cache=args.status_cache)
 
                 if args.hold:
                     print(f"[{ts()}] Holding {args.hold}s...")
                     await asyncio.sleep(args.hold)
-                    await read_status(client, "status during hold", debug=args.debug,
-                                      status_cache=args.status_cache)
+                    await read_status(client, "status during hold", debug=args.debug, status_cache=args.status_cache)
 
             if args.close or (args.open and args.hold):
-                await close_zone(client, args.zone, debug=args.debug,
-                                 status_cache=args.status_cache)
+                await close_zone(client, args.zone, debug=args.debug, status_cache=args.status_cache)
     except Exception as exc:  # noqa: BLE001
         print(f"[{ts()}] Connection/session failed: {type(exc).__name__}: {exc}")
         print(f"[{ts()}] {REPAIR_HINT}")
@@ -1248,106 +1224,153 @@ async def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Control a Galcon GL6100 valve")
-    parser.add_argument("--pin", help="4-digit PIN (defaults to the value saved "
-                                     "via --set-pin, if any)")
-    parser.add_argument("--set-pin", metavar="PIN",
-                        help=f"Persist a 4-digit PIN to {CONFIG_PATH} so "
-                             "future runs don't need --pin")
-    parser.add_argument("--mac", help="Controller BLE MAC address (defaults "
-                                     "to the value saved via --set-mac, if "
-                                     "any). Optional: scanning by name works "
-                                     "without it.")
-    parser.add_argument("--set-mac", metavar="MAC",
-                        help=f"Persist the controller's MAC address to "
-                             f"{CONFIG_PATH} to speed up/disambiguate scans")
-    parser.add_argument("--send-pin", action="store_true",
-                        help="Also write the PIN to 20900105. Not needed.")
-    parser.add_argument("--zone", type=int, default=1, choices=(1, 2, 3, 4),
-                        help="Zone number (1-4). Zone 4 follows the pattern "
-                             "but was not physically tested.")
-    parser.add_argument("--minutes", type=int, default=1,
-                        help="Duration in whole minutes for --open")
-    parser.add_argument("--open", nargs="?", type=int, const=0, default=None,
-                        metavar="ZONE",
-                        help="Open the zone. Optionally give a zone number "
-                             "directly, e.g. --open 2, instead of --zone")
-    parser.add_argument("--close", nargs="?", type=int, const=0, default=None,
-                        metavar="ZONE",
-                        help="Close the zone. Optionally give a zone number "
-                             "directly, e.g. --close 2, instead of --zone")
-    parser.add_argument("--status", action="store_true",
-                        help="Wake and read status only")
-    parser.add_argument("--programs", "--windows", action="store_true",
-                        dest="programs",
-                        help="Read all zones and show their four programmed "
-                             "windows in a table")
-    parser.add_argument("--enroll", action="store_true",
-                        help="Run application-level enrollment: wait for the "
-                             "displayed PIN and submit it")
-    parser.add_argument("--battery", action="store_true",
-                        help="Wake and read all status bytes with position "
-                             "labels to help identify battery byte")
-    parser.add_argument("--interactive", action="store_true",
-                        help="Keep the connection open and accept repeated "
-                             "commands from stdin instead of reconnecting "
-                             "for each one. Type 'help' in the session for "
-                             "the full command list.")
-    parser.add_argument("--idle-timeout", type=float, default=120.0,
-                        help="Seconds of no input before an --interactive "
-                             "session ends (minimum 60)")
-    parser.add_argument("--debug", action="store_true",
-                        help="Show raw hex dumps and debug details")
-    parser.add_argument("--set-seasonal", type=int, metavar="PERCENT",
-                        help="Set device-wide seasonal adjustment percent "
-                             "(e.g. 110 for 110%%). Applies to all zones.")
-    parser.add_argument("--set-rainoff", type=int, metavar="DAYS",
-                        help="Set device-wide Rain Off duration in days "
-                             "(0 clears/cancels it). Suspends all "
-                             "programs.")
-    parser.add_argument("--raw", help="Hex payload to write to 20900103, "
-                                     "e.g. 00010000000000")
-    parser.add_argument("--read-schedule", type=int, choices=(1, 2, 3, 4),
-                        metavar="ZONE",
-                        help="Read and print zone N's schedule record")
-    parser.add_argument("--write-schedule", type=int, choices=(1, 2, 3, 4),
-                        metavar="ZONE",
-                        help="Read zone N's schedule, apply --set-* changes, "
-                             "save, then re-read to confirm")
-    parser.add_argument("--set-duration", type=int, metavar="MINUTES",
-                        help="New TOTAL duration in minutes, e.g. 110 for "
-                             "1h50m (split into hours/minutes bytes "
-                             "automatically)")
-    parser.add_argument("--set-hour", type=int, metavar="HOUR",
-                        help="New start hour, 0-23")
-    parser.add_argument("--set-minute", type=int, metavar="MINUTE",
-                        help="New start minute, 0-59")
-    parser.add_argument("--set-days", type=lambda s: int(s, 0),
-                        metavar="BITMASK",
-                        help="New day-of-week bitmask, e.g. 0x7f for all "
-                             "days. Mapping (Sunday-first): "
-                             "bit0=Sun bit1=Mon bit2=Tue bit3=Wed bit4=Thu "
-                             "bit5=Fri bit6=Sat. Bit7 is the weekly/cyclic "
-                             "mode flag - pass 0x80 to enter cyclic mode.")
-    parser.add_argument("--set-cadence", type=int, metavar="DAYS",
-                        help="CYCLIC mode: run every N days (byte14 = "
-                             "0xC0 + N)")
-    parser.add_argument("--set-start-in", type=int, metavar="DAYS",
-                        help="CYCLIC mode: first run in N days (byte13 = "
-                             "0x80 + N)")
-    parser.add_argument("--hold", type=float, default=0.0,
-                        help="Seconds to stay open before closing")
-    parser.add_argument("--pin-timeout", type=float, default=30.0,
-                        help="Seconds to wait for the displayed enrollment PIN")
+    parser.add_argument("--pin", help="4-digit PIN (defaults to the value saved via --set-pin, if any)")
+    parser.add_argument(
+        "--set-pin", metavar="PIN", help=f"Persist a 4-digit PIN to {CONFIG_PATH} so future runs don't need --pin"
+    )
+    parser.add_argument(
+        "--mac",
+        help="Controller BLE MAC address (defaults "
+        "to the value saved via --set-mac, if "
+        "any). Optional: scanning by name works "
+        "without it.",
+    )
+    parser.add_argument(
+        "--set-mac",
+        metavar="MAC",
+        help=f"Persist the controller's MAC address to {CONFIG_PATH} to speed up/disambiguate scans",
+    )
+    parser.add_argument("--send-pin", action="store_true", help="Also write the PIN to 20900105. Not needed.")
+    parser.add_argument(
+        "--zone",
+        type=int,
+        default=1,
+        choices=(1, 2, 3, 4),
+        help="Zone number (1-4). Zone 4 follows the pattern but was not physically tested.",
+    )
+    parser.add_argument("--minutes", type=int, default=1, help="Duration in whole minutes for --open")
+    parser.add_argument(
+        "--open",
+        nargs="?",
+        type=int,
+        const=0,
+        default=None,
+        metavar="ZONE",
+        help="Open the zone. Optionally give a zone number directly, e.g. --open 2, instead of --zone",
+    )
+    parser.add_argument(
+        "--close",
+        nargs="?",
+        type=int,
+        const=0,
+        default=None,
+        metavar="ZONE",
+        help="Close the zone. Optionally give a zone number directly, e.g. --close 2, instead of --zone",
+    )
+    parser.add_argument("--status", action="store_true", help="Wake and read status only")
+    parser.add_argument(
+        "--programs",
+        "--windows",
+        action="store_true",
+        dest="programs",
+        help="Read all zones and show their four programmed windows in a table",
+    )
+    parser.add_argument(
+        "--enroll",
+        action="store_true",
+        help="Run application-level enrollment: wait for the displayed PIN and submit it",
+    )
+    parser.add_argument(
+        "--battery",
+        action="store_true",
+        help="Wake and read all status bytes with position labels to help identify battery byte",
+    )
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Keep the connection open and accept repeated "
+        "commands from stdin instead of reconnecting "
+        "for each one. Type 'help' in the session for "
+        "the full command list.",
+    )
+    parser.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=120.0,
+        help="Seconds of no input before an --interactive session ends (minimum 60)",
+    )
+    parser.add_argument("--debug", action="store_true", help="Show raw hex dumps and debug details")
+    parser.add_argument(
+        "--set-seasonal",
+        type=int,
+        metavar="PERCENT",
+        help="Set device-wide seasonal adjustment percent (e.g. 110 for 110%%). Applies to all zones.",
+    )
+    parser.add_argument(
+        "--set-rainoff",
+        type=int,
+        metavar="DAYS",
+        help="Set device-wide Rain Off duration in days (0 clears/cancels it). Suspends all programs.",
+    )
+    parser.add_argument("--raw", help="Hex payload to write to 20900103, e.g. 00010000000000")
+    parser.add_argument(
+        "--read-schedule",
+        type=int,
+        choices=(1, 2, 3, 4),
+        metavar="ZONE",
+        help="Read and print zone N's schedule record",
+    )
+    parser.add_argument(
+        "--write-schedule",
+        type=int,
+        choices=(1, 2, 3, 4),
+        metavar="ZONE",
+        help="Read zone N's schedule, apply --set-* changes, save, then re-read to confirm",
+    )
+    parser.add_argument(
+        "--set-duration",
+        type=int,
+        metavar="MINUTES",
+        help="New TOTAL duration in minutes, e.g. 110 for 1h50m (split into hours/minutes bytes automatically)",
+    )
+    parser.add_argument("--set-hour", type=int, metavar="HOUR", help="New start hour, 0-23")
+    parser.add_argument("--set-minute", type=int, metavar="MINUTE", help="New start minute, 0-59")
+    parser.add_argument(
+        "--set-days",
+        type=lambda s: int(s, 0),
+        metavar="BITMASK",
+        help="New day-of-week bitmask, e.g. 0x7f for all "
+        "days. Mapping (Sunday-first): "
+        "bit0=Sun bit1=Mon bit2=Tue bit3=Wed bit4=Thu "
+        "bit5=Fri bit6=Sat. Bit7 is the weekly/cyclic "
+        "mode flag - pass 0x80 to enter cyclic mode.",
+    )
+    parser.add_argument(
+        "--set-cadence", type=int, metavar="DAYS", help="CYCLIC mode: run every N days (byte14 = 0xC0 + N)"
+    )
+    parser.add_argument(
+        "--set-start-in", type=int, metavar="DAYS", help="CYCLIC mode: first run in N days (byte13 = 0x80 + N)"
+    )
+    parser.add_argument("--hold", type=float, default=0.0, help="Seconds to stay open before closing")
+    parser.add_argument(
+        "--pin-timeout", type=float, default=30.0, help="Seconds to wait for the displayed enrollment PIN"
+    )
     parser.add_argument("--scan-time", type=float, default=60.0)
-    parser.add_argument("--quick-connect", action="store_true",
-                        help="Try connecting directly by MAC before "
-                             "scanning. Only useful if the controller was "
-                             "seen very recently; often just wastes "
-                             "--quick-timeout seconds on a cold start. Off "
-                             "by default.")
-    parser.add_argument("--quick-timeout", type=float, default=12.0,
-                        help="Seconds to try --quick-connect before falling "
-                             "back to a full scan.")
+    parser.add_argument(
+        "--quick-connect",
+        action="store_true",
+        help="Try connecting directly by MAC before "
+        "scanning. Only useful if the controller was "
+        "seen very recently; often just wastes "
+        "--quick-timeout seconds on a cold start. Off "
+        "by default.",
+    )
+    parser.add_argument(
+        "--quick-timeout",
+        type=float,
+        default=12.0,
+        help="Seconds to try --quick-connect before falling back to a full scan.",
+    )
     args = parser.parse_args()
 
     # --open/--close accept an optional zone number directly; fold it into
@@ -1364,18 +1387,40 @@ def main():
         if not (args.set_pin.isdigit() and len(args.set_pin) == 4):
             parser.error("--set-pin must be exactly 4 digits")
         save_pin(args.set_pin)
-        if not any((args.open, args.close, args.status, args.programs,
-                args.enroll, args.battery, args.raw,
-                args.read_schedule, args.write_schedule,
-                    args.set_seasonal is not None, args.set_rainoff is not None)):
+        if not any(
+            (
+                args.open,
+                args.close,
+                args.status,
+                args.programs,
+                args.enroll,
+                args.battery,
+                args.raw,
+                args.read_schedule,
+                args.write_schedule,
+                args.set_seasonal is not None,
+                args.set_rainoff is not None,
+            )
+        ):
             return 0
 
     if args.set_mac is not None:
         save_mac(args.set_mac)
-        if not any((args.open, args.close, args.status, args.programs,
-                args.enroll, args.battery, args.raw,
-                args.read_schedule, args.write_schedule,
-                    args.set_seasonal is not None, args.set_rainoff is not None)):
+        if not any(
+            (
+                args.open,
+                args.close,
+                args.status,
+                args.programs,
+                args.enroll,
+                args.battery,
+                args.raw,
+                args.read_schedule,
+                args.write_schedule,
+                args.set_seasonal is not None,
+                args.set_rainoff is not None,
+            )
+        ):
             return 0
 
     if not args.pin:
@@ -1388,13 +1433,25 @@ def main():
         parser.error("--pin must be exactly 4 digits")
     if args.idle_timeout < 60:
         parser.error("--idle-timeout must be at least 60 seconds")
-    if not (args.open or args.close or args.status or args.programs
-            or args.enroll or args.battery or args.raw or args.read_schedule
-            or args.write_schedule or args.interactive
-            or args.set_seasonal is not None or args.set_rainoff is not None):
-        parser.error("choose one of --open, --close, --status, --battery, --raw, "
-                     "--programs, --read-schedule, --write-schedule, "
-                     "--interactive, --set-seasonal or --set-rainoff")
+    if not (
+        args.open
+        or args.close
+        or args.status
+        or args.programs
+        or args.enroll
+        or args.battery
+        or args.raw
+        or args.read_schedule
+        or args.write_schedule
+        or args.interactive
+        or args.set_seasonal is not None
+        or args.set_rainoff is not None
+    ):
+        parser.error(
+            "choose one of --open, --close, --status, --battery, --raw, "
+            "--programs, --read-schedule, --write-schedule, "
+            "--interactive, --set-seasonal or --set-rainoff"
+        )
 
     return asyncio.run(run(args))
 

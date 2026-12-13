@@ -1,6 +1,7 @@
 """One-off manual test: verifies GalconSession reuses a cached device object
 for reconnects instead of rescanning. Not part of the app; delete after use
 or keep here for future regression checks."""
+
 import queue
 import sys
 import time
@@ -25,8 +26,7 @@ def main():
     print("connect #1 (fresh scan expected)")
     t0 = time.monotonic()
     session.submit(session.connect(scan_time=60.0, debug=False)).result()
-    print(f"  elapsed: {time.monotonic() - t0:.2f}s, "
-          f"last_device set: {session.last_device is not None}")
+    print(f"  elapsed: {time.monotonic() - t0:.2f}s, last_device set: {session.last_device is not None}")
     drain()
     time.sleep(0.5)
 
