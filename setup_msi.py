@@ -17,6 +17,7 @@ Usage
 """
 
 import platform
+import msilib
 import sys
 from pathlib import Path
 
@@ -38,8 +39,18 @@ ROOT = Path(__file__).parent
 
 
 class GalconBdistMsi(bdist_msi):
+    def run(self):
+        if ARCH_TAG == "arm64":
+            msilib.Win64 = True
+        super().run()
+
     def add_config(self):
         super().add_config()
+        if ARCH_TAG == "arm64":
+            summary = self.db.GetSummaryInformation(2)
+            summary.SetProperty(msilib.PID_TEMPLATE, "Arm64;1033")
+            summary.SetProperty(msilib.PID_PAGECOUNT, 500)
+            summary.Persist()
         add_data(
             self.db,
             "Binary",

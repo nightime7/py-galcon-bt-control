@@ -21,6 +21,8 @@
   edits and avoid BLE writes when all changes have been reverted.
 - Republish all five pending flags before announcing online on MQTT reconnect,
   including when the broker has lost retained state.
+- Correct ARM64 MSI platform metadata and 64-bit component handling when using
+  Python's legacy installer library.
 
 ### Testing
 
