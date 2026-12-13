@@ -9,7 +9,9 @@ import argparse
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import galcon_mqtt as mqtt_module  # noqa: E402
@@ -61,13 +63,117 @@ class FakeBridge(GalconMqttBridge):
 class FakeMqtt:
     def __init__(self):
         self.messages = []
+        self.retained = {}
+        self.publish_threads = []
 
     def publish(self, topic, payload, **kwargs):
         self.messages.append((topic, payload, kwargs))
+        self.publish_threads.append((topic, threading.get_ident()))
+        if kwargs.get("retain"):
+            if payload == "":
+                self.retained.pop(topic, None)
+            else:
+                self.retained[topic] = payload
+
+    def subscribe(self, topic, **kwargs):
+        pass
+
+
+async def check_pending_reconnect(args):
+    bridge = FakeBridge(args)
+    bridge.mqtt = FakeMqtt()
+    bridge._publish_discovery()
+    await bridge._handle_mqtt("test/zone/2/program/pending/duration/set", b"25")
+    await bridge._handle_mqtt("test/zone/3/program/pending/day/sunday/set", b"OFF")
+    await bridge._handle_mqtt("test/zone/4/program/pending/window/1/hour/set", b"10")
+    await bridge._handle_mqtt("test/device/rainoff/set", b"2")
+    expected = {
+        "test/zone/1/program/pending": "OFF",
+        "test/zone/2/program/pending": "ON",
+        "test/zone/3/program/pending": "ON",
+        "test/zone/4/program/pending": "ON",
+        "test/device/program/pending": "ON",
+    }
+    bridge.mqtt.retained.clear()
+    bridge.mqtt.messages.clear()
+    bridge.mqtt.publish_threads.clear()
+    await asyncio.to_thread(bridge._on_mqtt_connect, None, None, None, 5)
+    await asyncio.sleep(0)
+    assert not bridge.mqtt.messages
+    assert not bridge.mqtt_connected.is_set()
+    for attempt in range(2):
+        bridge.mqtt.retained.clear()
+        bridge.mqtt.messages.clear()
+        bridge.mqtt.publish_threads.clear()
+        await asyncio.to_thread(bridge._on_mqtt_connect, None, None, None, 0)
+        await asyncio.sleep(0)
+        assert bridge.mqtt_connected.is_set()
+        for topic, value in expected.items():
+            assert bridge.mqtt.retained.get(topic) == value, (topic, bridge.mqtt.retained)
+        flags = [(topic, kwargs) for topic, _payload, kwargs in bridge.mqtt.messages if topic in expected]
+        assert len(flags) == 5
+        assert all(kwargs == {"qos": 1, "retain": True} for _topic, kwargs in flags)
+        assert all(owner == threading.get_ident() for topic, owner in bridge.mqtt.publish_threads if topic in expected)
+        assert bridge.mqtt.messages[-1][:2] == ("test/availability", "online")
+        if attempt == 0:
+            assert bridge.pending_duration_changes == {2: 25}
+            assert bridge.pending_day_changes == {3: {"sunday": False}}
+            assert bridge.pending_window_changes == {4: {(1, "hour"): 10}}
+            assert bridge.pending_rainoff_days == 2
+            bridge._discard_pending_device_settings()
+            for zone in range(1, 5):
+                bridge._discard_pending_program(zone)
+            expected = dict.fromkeys(expected, "OFF")
+        else:
+            assert not bridge.pending_duration_changes
+            assert not bridge.pending_day_changes
+            assert not bridge.pending_window_changes
+            assert bridge.pending_rainoff_days is None
+    assert bridge.ble_connect_calls == 0
+    assert not bridge.ble_writes
+
+
+async def check_pending_device_failures(args):
+    for seasonal, rainoff, failing_write in ((30, None, 1), (None, 4, 1), (30, 4, 2)):
+        bridge = FakeBridge(args)
+        bridge.mqtt = FakeMqtt()
+        original_seasonal = bridge.seasonal_percent
+        original_rainoff = bridge.rainoff_days
+        if seasonal is not None:
+            await bridge._handle_mqtt("test/device/seasonal/set", str(seasonal).encode())
+        if rainoff is not None:
+            await bridge._handle_mqtt("test/device/rainoff/set", str(rainoff).encode())
+
+        async def fail_once(_client, characteristic, payload, label, debug=False):
+            bridge.ble_writes.append((characteristic, payload, label))
+            if len(bridge.ble_writes) == failing_write:
+                raise RuntimeError("simulated device write failure")
+
+        with patch.object(mqtt_module, "write_char", fail_once):
+            try:
+                await bridge._handle_mqtt("test/device/program/commit", b"commit")
+            except RuntimeError as error:
+                assert str(error) == "simulated device write failure"
+            else:
+                raise AssertionError("failed device commit did not raise")
+            assert bridge.pending_seasonal_percent == seasonal
+            assert bridge.pending_rainoff_days == rainoff
+            assert bridge.mqtt.retained["test/device/program/pending"] == "ON"
+            assert bridge.seasonal_percent == original_seasonal
+            assert bridge.rainoff_days == original_rainoff
+            await bridge._handle_mqtt("test/device/program/commit", b"retry")
+        assert bridge.pending_seasonal_percent is None
+        assert bridge.pending_rainoff_days is None
+        assert bridge.mqtt.retained["test/device/program/pending"] == "OFF"
+        assert bridge.seasonal_percent == (seasonal if seasonal is not None else original_seasonal)
+        assert bridge.rainoff_days == (rainoff if rainoff is not None else original_rainoff)
+        assert bridge.ble_connect_calls == 2
 
 
 async def main():
-    args = argparse.Namespace(prefix="test", keep_connected=False, idle_grace=120)
+    args = argparse.Namespace(
+        prefix="test", keep_connected=False, idle_grace=120, mqtt_host="offline-test", mqtt_port=1883
+    )
     bridge = FakeBridge(args)
 
     async def fake_write_char(_client, characteristic, payload, label, debug=False):
@@ -456,6 +562,9 @@ async def main():
     assert len(restored_topics) == 21
     assert all(topic.startswith("test/zone/1/program/pending") for topic in restored_topics)
 
+    await check_pending_reconnect(args)
+    await check_pending_device_failures(args)
+
     print(f"MQTT command routing passed: {len(expected)} zone commands")
     print("Concurrent MQTT commands serialized: yes")
     print("Indexed program window edits: windows 1, 2, 3, 4")
@@ -463,6 +572,8 @@ async def main():
     print("Home Assistant weekday controls: 28 discovery entities")
     print("Home Assistant duration controls: 4 number entities")
     print("Pending-change binary sensors: 4 zone + 1 device")
+    print("MQTT reconnect: all pending flags restored before online, without BLE")
+    print("Device write failures: seasonal, rain-off, and partial apply preserve edits for retry")
     print("Manual ON duration: per-zone value encoded in BLE bytes 3-5")
     print("Pending duration/day/window edits: staged until zone commit")
     print("Discard pending changes: restores pre-edit values without BLE")

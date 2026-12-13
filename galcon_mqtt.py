@@ -376,7 +376,6 @@ class GalconMqttBridge:
             self.log(f"MQTT connection failed: {reason_code}")
             return
         self.log(f"MQTT connected to {self.args.mqtt_host}:{self.args.mqtt_port}")
-        self.loop.call_soon_threadsafe(self.mqtt_connected.set)
         self.mqtt.subscribe(self.topic("zone/+/set"), qos=1)
         self.mqtt.subscribe(self.topic("zone/+/manual_duration/set"), qos=1)
         self.mqtt.subscribe(self.topic("zone/+/program/set"), qos=1)
@@ -391,7 +390,14 @@ class GalconMqttBridge:
         self.mqtt.subscribe(self.topic("device/program/commit"), qos=1)
         self.mqtt.subscribe(self.topic("device/program/discard"), qos=1)
         self.mqtt.subscribe(self.topic("refresh"), qos=1)
-        self.mqtt.publish(self.topic("availability"), "online", qos=1, retain=True)
+        self.loop.call_soon_threadsafe(self._publish_mqtt_connection_state)
+
+    def _publish_mqtt_connection_state(self):
+        for zone in range(1, ZONE_COUNT + 1):
+            self._publish_pending_program_flag(zone)
+        self._publish_pending_device_flag()
+        self._publish("availability", "online")
+        self.mqtt_connected.set()
 
     def _on_mqtt_message(self, _client, _userdata, message):
         if message.retain:
