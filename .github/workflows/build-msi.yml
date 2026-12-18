@@ -43,6 +43,12 @@ jobs:
       - name: Build MSI
         run: python setup_msi.py bdist_msi
 
+      - name: Verify frozen BLE backends import
+        run: |
+          $bundles = @(Get-ChildItem build -Directory -Filter 'exe.*')
+          if ($bundles.Count -ne 1) { throw "Expected one frozen application bundle" }
+          python -I -S -c "import os, sys; from pathlib import Path; bundle = Path(sys.argv[1]); dlls = os.add_dll_directory(str(bundle)); lib = bundle / 'lib'; sys.path[:0] = [str(lib / 'library.zip'), str(lib)]; import esphome_ble, bleak.backends.winrt.client" $bundles[0].FullName
+
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:

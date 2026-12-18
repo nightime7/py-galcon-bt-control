@@ -168,6 +168,12 @@ build_exe_options = {
         "threading",
         "json",
         "aioesphomeapi",
+        # Native extensions import these at runtime, outside cx_Freeze's analysis.
+        "aiohappyeyeballs",
+        "async_interrupt",
+        "backports.zstd",
+        "chacha20poly1305_reuseable",
+        "google.protobuf",
     ],
     "includes": [
         "control_galcon",
