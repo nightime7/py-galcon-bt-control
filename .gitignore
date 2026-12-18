@@ -17,3 +17,6 @@ dist/
 # Editor/OS
 .vscode/
 desktop.ini
+
+# Local conversation handoff
+/COPILOT_HANDOFF.md
