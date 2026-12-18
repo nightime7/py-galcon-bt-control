@@ -41,7 +41,7 @@ for status_byte, expected_zones in SAMPLES.items():
     assert actual_zones == expected_zones, (status_byte, actual_zones)
 
 live_status = bytes.fromhex("ff0000000000000000085a0e001b2fb71e000027")
-assert decode_battery_status(live_status) == (3674, 9, 3123, False)
+assert decode_battery_status(live_status) == (3674, 9, 2500, False)
 assert decode_device_status_details(live_status) == {
     "sensor_wet": False,
     "master_open": False,
@@ -59,9 +59,10 @@ for raw_days, expected_days in ((0, 0), (4, 4), (0x7F, 127), (0x80, 0), (0xFE, 0
     rainoff_status[12] = raw_days
     assert decode_device_status_details(rainoff_status)["rainoff_days"] == expected_days, raw_days
 
-low_9v = bytearray(20)
-low_9v[10:12] = (3123).to_bytes(2, "little")
-assert decode_battery_status(low_9v) == (3123, 9, 3123, True)
+for count, expected_low in ((2499, True), (2500, True), (2501, False), (2926, False)):
+    status_9v = bytearray(20)
+    status_9v[10:12] = count.to_bytes(2, "little")
+    assert decode_battery_status(status_9v) == (count, 9, 2500, expected_low)
 
 healthy_18v = bytearray(20)
 healthy_18v[1] = 0x40

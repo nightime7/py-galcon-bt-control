@@ -126,7 +126,7 @@ from pathlib import Path
 from bleak import BleakClient, BleakScanner
 
 # Single source of truth for the version; setup_msi.py and the GUI read this.
-APP_VERSION = "1.2.39"
+APP_VERSION = "1.2.40"
 GITHUB_REPO = "nightime7/py-galcon-bt-control"
 
 # The GL6100 advertises under this name regardless of which physical unit
@@ -164,7 +164,7 @@ SEASONAL_DISABLED_PERCENT = 100
 DEFAULT_SEASONAL_PERCENT = 110
 # Reported from official-app analysis. The raw LE16 field is live-verified;
 # the threshold boundaries and 18 V branch still need hardware confirmation.
-BATTERY_LOW_THRESHOLD_9V = 3123
+BATTERY_LOW_THRESHOLD_9V = 2500
 BATTERY_LOW_THRESHOLD_18V = 2947
 
 # After closing one member of a pair, the surviving zone can briefly use this

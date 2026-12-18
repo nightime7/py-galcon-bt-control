@@ -253,9 +253,9 @@ running more than one bridge.
 
 The battery sensor publishes the controller's raw 16-bit ADC count. Home
 Assistant also receives a **Battery low** binary sensor using the controller
-input class and the official-app thresholds (`3123` for 9 V, `2947` for
-18 V). These thresholds are externally derived and still need live boundary
-testing on this hardware; no percentage estimate is fabricated.
+input class and the bridge's raw ADC cutoffs (`2500` for 9 V, `2947` for
+18 V). The 9 V cutoff is provisional after a false low reading; the official
+app's exact cutoff is unknown. The bridge does not estimate a battery percentage.
 
 Rain-off days are synchronized from controller status byte 12. The seasonal
 adjustment entity is the controller's water-budget percentage from status byte

@@ -185,10 +185,10 @@ battery_raw = (status[11] << 8) | status[10]
 input_class = 18 V if status[1] bit 6 is set, otherwise 9 V
 ```
 
-The official-app analysis reported these low-battery rules:
+The bridge uses these low-battery rules:
 
 ```text
-9 V input:  battery_raw <= 3123
+9 V input:  battery_raw <= 2500
 18 V input: battery_raw <= 2947
 ```
 
@@ -196,9 +196,10 @@ The raw field layout is verified on the tested 9 V controller. Three fresh
 polls produced `3674`, `3679`, and `3681` counts (`5a 0e`, `5f 0e`, and
 `61 0e`) while an older captured frame produced `3947` (`6b 0f`). The small
 short-term spread is consistent with raw ADC sampling, and bit 6 was clear on
-the 9 V unit. The exact warning boundaries and the 18 V branch come from
-independent official-app analysis and have not yet been crossed or exercised
-on the tested hardware.
+the 9 V unit. The report in [#8](https://github.com/nightime7/py-galcon-bt-control/issues/8)
+showed a healthy battery in the official app at 2926 counts, below the bridge's
+old 3123 cutoff. The new 2500 cutoff is provisional; the app's exact threshold
+is unknown. The 18 V cutoff is unchanged and remains unverified on hardware.
 
 ### Additional Device Fields
 

@@ -234,7 +234,7 @@ async def main():
     status[16] = 30
     assert decode_seasonal_percent(status) == 30
     live_status = bytes.fromhex("ff0000000000000000085a0e001b2fb71e000027")
-    assert decode_battery_status(live_status) == (3674, 9, 3123, False)
+    assert decode_battery_status(live_status) == (3674, 9, 2500, False)
     assert decode_device_status_details(live_status)["valve_count"] == 4
 
     for zone in range(1, 5):
@@ -455,10 +455,10 @@ async def main():
     assert latest["test/device/ac_present"] == "ON"
     assert json.loads(latest["test/battery/details"]) == {
         "input_voltage_class": 9,
-        "low_threshold": 3123,
+        "low_threshold": 2500,
     }
     low_status = bytearray(controller_status)
-    low_status[10:12] = (3123).to_bytes(2, "little")
+    low_status[10:12] = (2500).to_bytes(2, "little")
     bridge._publish_status(low_status)
     latest = {topic: payload for topic, payload, _kwargs in bridge.mqtt.messages}
     assert latest["test/battery/low"] == "ON"

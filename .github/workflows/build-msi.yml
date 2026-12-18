@@ -68,4 +68,11 @@ jobs:
               gh release view $tag
             }
           }
-          gh release upload $tag dist/*.msi --clobber
+          # Do not replace installers already verified and attached to a draft.
+          $existing = gh release view $tag --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Get-Item "dist/GalconGL6100Control-$($tag.TrimStart('v'))-${{ matrix.arch }}.msi" -ErrorAction Stop
+          if ($msi.Name -notin $existing) {
+            gh release upload $tag $msi.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

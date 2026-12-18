@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.40 - 2026-12-19
 
 - Added an optional ESPHome Bluetooth Proxy backend for the MQTT bridge.
   Set `ble_backend: "esphome"` to run the existing Galcon protocol through an
@@ -17,9 +17,14 @@
   including the 254-day reading reported in
   [#5](https://github.com/nightime7/py-galcon-bt-control/issues/5). Rain-off
   commands are unchanged.
+- Lowered the provisional 9 V low-battery cutoff to 2500 raw ADC counts
+  after the false warning reported in
+  [#8](https://github.com/nightime7/py-galcon-bt-control/issues/8).
+  The 18 V cutoff is unchanged.
 - Thanks to [@elad-eyal](https://github.com/elad-eyal) for contributing the
   ESPHome backend in
-  [PR #7](https://github.com/nightime7/py-galcon-bt-control/pull/7).
+  [PR #7](https://github.com/nightime7/py-galcon-bt-control/pull/7) and
+  reporting both readback issues.
 
 ## 1.2.39 - 2026-12-13
 
