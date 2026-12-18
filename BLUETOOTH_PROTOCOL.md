@@ -475,6 +475,11 @@ Example, suspend programs for 3 days:
 Readback is live-confirmed. Setting one rain-off day changed status byte 12
 from `0` to `1`; clearing rain-off changed it back to `0`.
 
+Issue [#5](https://github.com/nightime7/py-galcon-bt-control/issues/5) reported
+`0xFE` (254 as an unsigned byte) after a countdown. Until the firmware encoding
+is confirmed, the status decoder treats byte 12 as signed and reports 0 for
+`0x80` through `0xFF`. This affects readback only; command encoding is unchanged.
+
 ## Notifications, Timing, And Caching
 
 | Situation | Required handling |

@@ -19,7 +19,9 @@ Special thanks to [@elad-eyal](https://github.com/elad-eyal) for contributing
 the Home Assistant pending-change indicators in
 [PR #6](https://github.com/nightime7/py-galcon-bt-control/pull/6), making it
 easier to see when zone programs and device settings need to be applied or
-discarded, and for collaborating on the follow-up improvements.
+discarded; for collaborating on the follow-up improvements; and for contributing
+the ESPHome Bluetooth Proxy backend in
+[PR #7](https://github.com/nightime7/py-galcon-bt-control/pull/7).
 
 ## What Is Included
 
@@ -115,8 +117,11 @@ Run `python control_galcon.py --help` for all commands.
 
 ## Home Assistant And MQTT
 
-The bridge must run on a Windows PC with Bluetooth access to the controller
-and network access to the MQTT broker.
+The MQTT bridge always needs network access to the broker. By default it uses
+the bridge computer's local Bluetooth adapter (`ble_backend: "local"`).
+Alternatively, set `ble_backend: "esphome"` to reach the controller through an
+ESPHome Bluetooth Proxy without a local adapter. This setting applies only to
+the MQTT bridge; the desktop control app and `galcon-cli` still use local BLE.
 
 ### Installed Bridge
 
@@ -127,7 +132,11 @@ Start **Galcon MQTT Bridge** from the Start Menu. Right-click its tray icon to:
 - Enable **Start with Windows**
 - Quit the bridge
 
-Restart the tray application after changing connection settings.
+The installed bridge reads `%APPDATA%\Galcon GL6100 Control\galcon_mqtt.json`.
+For local BLE, leave `ble_backend` unset or set it to `"local"`. To switch to
+ESPHome, edit the file as shown below, then quit and restart the tray app.
+Set up your MQTT settings in the tray first: saving **Configure MQTT** replaces
+the configuration file and removes ESPHome options added by hand.
 
 ### Bridge From Source
 
@@ -151,18 +160,22 @@ containing broker credentials.
 
 ### Using an ESPHome Bluetooth Proxy
 
-The bridge can also run on Linux or in a container with no local Bluetooth
-adapter by using an ESPHome device as a remote BLE proxy. The local Windows
-`bleak` backend remains the default.
+The ESPHome backend works with the Windows bridge and can also run from source
+on Linux or in a container. MQTT settings, topics, and Home Assistant entities
+are the same in both modes.
 
 Requirements:
 
-- ESPHome firmware with active Bluetooth connections and the Native API enabled
+- ESPHome firmware with the Native API (`api:`) and Bluetooth proxy active
+  connections (`bluetooth_proxy:` with `active: true`) enabled
 - For source installs, Python 3.11+ and `pip install -r requirements-esphome.txt`.
   The Windows MSI already bundles the proxy dependency.
 - Network access from the bridge to the proxy's Native API port (default `6053`)
 
-Example `galcon_mqtt.json`:
+Add the `ble_backend` and `esphome_host` entries to your `galcon_mqtt.json`.
+Use the proxy's IP address or hostname, not the address of Home Assistant or the
+MQTT broker. `esphome_port` is optional unless the API uses a port other than 6053.
+Example:
 
 ```json
 {
@@ -192,6 +205,8 @@ python galcon_mqtt.py --ble-backend esphome --esphome-host 10.55.0.81 \
 
 Notes:
 
+- After restarting, open **Show Log** from the tray (or check the headless
+  bridge output) and look for `BLE backend: esphome`.
 - If the proxy or controller is unavailable, MQTT stays online. The next refresh
   or scheduled poll reconnects on demand; failed commands are not automatically retried.
 - Discovery matches the advertised `GL6100` name; `mac` is optional.
@@ -201,8 +216,9 @@ Notes:
 - If you know the controller MAC but discovery reports a different address type,
   set `ble_address_type` to `public` or `random`.
 - The dev container MQTT service is usually `mqtt:1883` (not `1833`).
-- API encryption is supported with `esphome_noise_psk`; leave it empty only when
-  the proxy API is intentionally unencrypted.
+- Set `esphome_noise_psk` to the proxy's Native API encryption key if configured.
+  For a legacy API that requires a password, use `esphome_password` instead.
+  Keep these values private.
 
 ### Home Assistant Entities
 
