@@ -17,7 +17,7 @@
         "mqtt:9001"
     ],
     "containerEnv": {},
-    "postCreateCommand": "prek install && sudo uv pip sync --system requirements.txt",
+    "postCreateCommand": "prek install && sudo uv pip sync --system requirements-esphome.txt",
     "customizations": {
         "vscode": {
             "extensions": [

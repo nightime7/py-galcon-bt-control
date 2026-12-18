@@ -157,8 +157,9 @@ adapter by using an ESPHome device as a remote BLE proxy. The local Windows
 
 Requirements:
 
-- ESPHome firmware with `bluetooth_proxy:` and the Native API enabled
-- Python 3.11+ for the bridge process (`aioesphomeapi` is in `requirements.txt`)
+- ESPHome firmware with active Bluetooth connections and the Native API enabled
+- For source installs, Python 3.11+ and `pip install -r requirements-esphome.txt`.
+  The Windows MSI already bundles the proxy dependency.
 - Network access from the bridge to the proxy's Native API port (default `6053`)
 
 Example `galcon_mqtt.json`:
@@ -191,6 +192,8 @@ python galcon_mqtt.py --ble-backend esphome --esphome-host 10.55.0.81 \
 
 Notes:
 
+- If the proxy or controller is unavailable, MQTT stays online. The next refresh
+  or scheduled poll reconnects on demand; failed commands are not automatically retried.
 - Discovery matches the advertised `GL6100` name; `mac` is optional.
 - By default the bridge disconnects after the normal idle grace (120 seconds)
   to conserve controller battery. Avoid `--keep-connected` unless you

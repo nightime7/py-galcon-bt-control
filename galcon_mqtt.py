@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 import paho.mqtt.client as mqtt
 
 from control_galcon import (
+    CHAR_COMMAND,
     APP_VERSION,
     CHAR_POLL,
     CHAR_STATUS,
@@ -69,7 +70,6 @@ from control_galcon import (
     modify_schedule,
     read_schedule,
     write_char,
-    write_schedule,
 )
 
 DEFAULT_PREFIX = "galcon_gl6100"
@@ -208,9 +208,6 @@ class LocalBleBackend:
         self.args = args
         self._log = log or (lambda _msg: None)
 
-    async def start(self):
-        return None
-
     async def stop(self):
         return None
 
@@ -235,10 +232,10 @@ class EsphomeBleBackend:
         self._log = log or (lambda _msg: None)
         try:
             from esphome_ble import EsphomeBleProxy
-        except Exception as exc:
+        except ModuleNotFoundError as exc:
             raise RuntimeError(
                 "ESPHome proxy backend requires aioesphomeapi and Python 3.11+. "
-                "Install requirements.txt before using --ble-backend esphome."
+                "Install requirements-esphome.txt before using --ble-backend esphome."
             ) from exc
         self._proxy = EsphomeBleProxy(
             host=args.esphome_host,
@@ -250,9 +247,6 @@ class EsphomeBleBackend:
             scan_mode=getattr(args, "esphome_scan_mode", DEFAULT_ESPHOME_SCAN_MODE),
             log=self._log,
         )
-
-    async def start(self):
-        await self._proxy.start()
 
     async def stop(self):
         await self._proxy.stop()
@@ -271,6 +265,30 @@ def _create_ble_backend(args, log=None):
     if backend == "esphome":
         return EsphomeBleBackend(args, log=log)
     raise ValueError(f"unknown BLE backend: {backend!r}")
+
+
+def configure_ble_args(parser, args):
+    args.ble_backend = str(args.ble_backend or DEFAULT_BLE_BACKEND).strip().lower()
+    if args.ble_backend not in {"local", "esphome"}:
+        parser.error("--ble-backend must be local or esphome")
+    if args.ble_backend == "local":
+        return
+    if not isinstance(args.esphome_host, str) or not args.esphome_host.strip():
+        parser.error("--esphome-host is required when --ble-backend esphome")
+    args.esphome_host = args.esphome_host.strip()
+    port = args.esphome_port if args.esphome_port is not None else DEFAULT_ESPHOME_PORT
+    try:
+        args.esphome_port = int(str(port))
+    except ValueError:
+        parser.error("--esphome-port must be an integer from 1 to 65535")
+    if not 1 <= args.esphome_port <= 65535:
+        parser.error("--esphome-port must be an integer from 1 to 65535")
+    args.ble_address_type = str(args.ble_address_type or DEFAULT_BLE_ADDRESS_TYPE).strip().lower()
+    if args.ble_address_type not in {"auto", "public", "random"}:
+        parser.error("--ble-address-type must be auto, public, or random")
+    args.esphome_scan_mode = str(args.esphome_scan_mode or DEFAULT_ESPHOME_SCAN_MODE).strip().lower()
+    if args.esphome_scan_mode not in {"active", "passive"}:
+        parser.error("--esphome-scan-mode must be active or passive")
 
 
 class GalconMqttBridge:
@@ -330,7 +348,6 @@ class GalconMqttBridge:
 
     async def start(self):
         self.log(f"BLE backend: {self.ble_backend.name}")
-        await self.ble_backend.start()
         self._start_mqtt()
         try:
             await asyncio.wait_for(self.mqtt_connected.wait(), self.args.mqtt_timeout)
@@ -348,7 +365,7 @@ class GalconMqttBridge:
             self.log(f"HTTP API listening on {self.args.http_host}:{self.args.http_port}")
         if self.args.initial_refresh:
             self.log("Collecting initial controller status and programs...")
-            await self._handle_mqtt(self.topic("refresh"), b"startup")
+            await self._handle_mqtt_request(self.topic("refresh"), b"startup")
         await self._ble_loop()
 
     async def _handle_http(self, reader, writer):
@@ -530,25 +547,50 @@ class GalconMqttBridge:
             await self.stop_event.wait()
             return
         while not self.stop_event.is_set():
+            client = None
             try:
-                await self._connect_ble()
+                async with self.request_lock:
+                    await self._connect_ble()
+                    client = self.client
+                    if not self.args.keep_connected:
+                        await self._disconnect_ble()
                 if self.args.keep_connected:
-                    await self._connected_loop()
-                else:
-                    await self._disconnect_ble()
+                    await self._connected_loop(client)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 self.log(f"BLE session failed: {type(exc).__name__}: {exc}")
                 self._publish("error", f"{type(exc).__name__}: {exc}", retain=False)
-                self._set_ble_state("disconnected")
             finally:
-                await self._disconnect_ble()
+                async with self.request_lock:
+                    if client is not None and self.client is client:
+                        await self._disconnect_ble()
             await asyncio.sleep(self.args.poll_interval)
 
     async def _connect_ble(self, load_programs=True):
         if self.client and self.client.is_connected:
             return
+        if self.client is not None:
+            await self._disconnect_ble()
+        try:
+            await self._open_ble_client()
+            client = self.client
+            if client is None or self.stop_event.is_set():
+                raise RuntimeError("MQTT bridge is stopping")
+            await client.start_notify(CHAR_STATUS, self._on_status_notify)
+            if not client.is_connected:
+                raise RuntimeError("BLE link closed during setup")
+            self._set_ble_state("connected")
+            await self._poll_status()
+            if load_programs:
+                await self._poll_programs()
+        except (Exception, asyncio.CancelledError):
+            await self._disconnect_ble()
+            raise
+
+    async def _open_ble_client(self):
+        if self.stop_event.is_set():
+            raise RuntimeError("MQTT bridge is stopping")
         self._set_ble_state("scanning")
         mac = self.args.mac or load_saved_mac()
         if self.last_device is not None:
@@ -561,11 +603,13 @@ class GalconMqttBridge:
                     disconnected_callback=self._on_ble_disconnected,
                 )
                 await self.client.connect()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Cached BLE connection failed: {exc}; scanning again")
                 await self._disconnect_ble()
-                self.client = None
 
         if self.client is None:
+            if self.stop_event.is_set():
+                raise RuntimeError("MQTT bridge is stopping")
             self._set_ble_state("scanning")
             self.device = await self.ble_backend.find_device(self.args.scan_time, mac=mac)
             if self.device is None:
@@ -574,6 +618,8 @@ class GalconMqttBridge:
             self._set_ble_state("connecting")
             last_error = None
             for attempt in range(2):
+                if self.stop_event.is_set():
+                    raise RuntimeError("MQTT bridge is stopping")
                 self.client = self.ble_backend.create_client(
                     self.device,
                     timeout=self.args.ble_connect_timeout,
@@ -590,11 +636,6 @@ class GalconMqttBridge:
             else:
                 assert last_error is not None
                 raise last_error
-        await self.client.start_notify(CHAR_STATUS, self._on_status_notify)
-        self._set_ble_state("connected")
-        await self._poll_status()
-        if load_programs:
-            await self._poll_programs()
 
     async def _disconnect_ble(self):
         client, self.client = self.client, None
@@ -609,9 +650,8 @@ class GalconMqttBridge:
         self.loop.call_soon_threadsafe(self._handle_ble_disconnected, client)
 
     def _handle_ble_disconnected(self, client):
-        if self.client is client:
-            self.client = None
-            self.log("BLE link was closed by the controller or Windows")
+        if self.client is client and not client.is_connected:
+            self.log("BLE link was closed")
             self._set_ble_state("disconnected")
 
     def _reset_idle_disconnect(self):
@@ -635,20 +675,25 @@ class GalconMqttBridge:
                 if remaining <= 0:
                     break
                 await asyncio.sleep(min(BLE_IDLE_KEEPALIVE_INTERVAL, remaining))
-                if self.client is not None and self.client.is_connected and self.loop.time() < deadline:
-                    await self._poll_status()
-            if self.client is not None:
-                self.log(f"BLE idle for {self.args.idle_grace:.0f}s; disconnecting")
-                await self._disconnect_ble()
+                async with self.request_lock:
+                    if self.client is not None and self.client.is_connected and self.loop.time() < deadline:
+                        await self._poll_status()
+            async with self.request_lock:
+                if self.client is not None:
+                    self.log(f"BLE idle for {self.args.idle_grace:.0f}s; disconnecting")
+                    await self._disconnect_ble()
         except asyncio.CancelledError:
             pass
         except Exception as exc:  # noqa: BLE001
             self.log(f"BLE keepalive failed: {type(exc).__name__}: {exc}")
             await self._disconnect_ble()
 
-    async def _connected_loop(self):
-        while self.client and self.client.is_connected and not self.stop_event.is_set():
-            await self._poll_status()
+    async def _connected_loop(self, client):
+        while not self.stop_event.is_set():
+            async with self.request_lock:
+                if self.client is not client or not client.is_connected:
+                    return
+                await self._poll_status()
             await asyncio.sleep(self.args.poll_interval)
 
     async def _ensure_ble_connected(self, load_programs=False):
@@ -663,13 +708,16 @@ class GalconMqttBridge:
 
     async def _poll_status(self):
         async with self.command_lock:
+            client = self.client
+            if client is None or not client.is_connected:
+                raise RuntimeError("BLE link is disconnected")
             self.status_event.clear()
-            await self.client.write_gatt_char(CHAR_POLL, STATUS_POLL, response=True)
+            await client.write_gatt_char(CHAR_POLL, STATUS_POLL, response=True)
             try:
                 await asyncio.wait_for(self.status_event.wait(), timeout=1.0)
                 value = self.status
             except asyncio.TimeoutError:
-                value = bytes(await self.client.read_gatt_char(CHAR_STATUS))
+                value = bytes(await client.read_gatt_char(CHAR_STATUS))
             if value is not None and any(value):
                 self.status = value
         self._publish_status(self.status)
@@ -747,8 +795,13 @@ class GalconMqttBridge:
 
     async def _poll_programs(self):
         async with self.command_lock:
+            client = self.client
             for zone in range(1, ZONE_COUNT + 1):
-                record = await read_schedule(self.client, zone, display=False)
+                if client is None or not client.is_connected:
+                    raise RuntimeError("BLE link is disconnected")
+                record = await read_schedule(client, zone, display=False)
+                if not client.is_connected:
+                    raise RuntimeError("BLE link closed while reading programs")
                 if record:
                     self.programs[zone] = record
                     self._publish_program(zone, record)
@@ -812,10 +865,9 @@ class GalconMqttBridge:
                 self.log(f"Zone {suffix[1]} has no pending program changes")
                 return
 
-        if not self.args.keep_connected:
-            self._reset_idle_disconnect()
-        try:
-            async with self.request_lock:
+            if not self.args.keep_connected:
+                self._reset_idle_disconnect()
+            try:
                 await self._ensure_ble_connected()
                 if topic == self.topic("refresh"):
                     await self._poll_status()
@@ -842,12 +894,12 @@ class GalconMqttBridge:
                     await self._commit_pending_program(int(suffix[1]))
                     retain_ble = True
                     return
-        finally:
-            if not self.args.keep_connected and not self.stop_event.is_set():
-                if retain_ble:
-                    self._arm_idle_disconnect()
-                else:
-                    await self._disconnect_ble()
+            finally:
+                if not self.args.keep_connected and not self.stop_event.is_set():
+                    if retain_ble:
+                        self._arm_idle_disconnect()
+                    else:
+                        await self._disconnect_ble()
 
     async def _set_zone(self, zone, value):
         payload, minutes = build_zone_command_payload(
@@ -856,9 +908,16 @@ class GalconMqttBridge:
         if minutes is not None:
             self.log(f"Zone {zone} manual watering requested for {minutes} minutes")
         async with self.command_lock:
-            await write_char(self.client, CHAR_VALVE, payload, f"ZONE {zone} {value}")
+            await self._write_ble_command(CHAR_VALVE, payload, f"ZONE {zone} {value}")
         await asyncio.sleep(1.0)
         await self._poll_status()
+
+    async def _write_ble_command(self, characteristic, payload, label):
+        if self.ble_backend.name == "esphome":
+            # A lost acknowledgement does not mean the controller missed the write.
+            await self.client.write_gatt_char(characteristic, payload, response=True)
+            return True
+        return await write_char(self.client, characteristic, payload, label)
 
     def _set_manual_duration(self, zone, value):
         if not 1 <= zone <= ZONE_COUNT:
@@ -888,7 +947,7 @@ class GalconMqttBridge:
             if len(updated) != 20:
                 raise ValueError("program record must contain exactly 20 bytes")
             async with self.command_lock:
-                if not await write_schedule(self.client, zone, updated):
+                if not await self._write_ble_command(CHAR_COMMAND, updated, f"SAVE zone {zone} schedule"):
                     raise RuntimeError(REPAIR_HINT)
                 confirmed = await self._confirm_program_save(zone, updated)
                 self.programs[zone] = confirmed
@@ -901,7 +960,7 @@ class GalconMqttBridge:
             raise RuntimeError(f"could not read zone {zone} program")
         updated = apply_program_changes(record, changes)
         async with self.command_lock:
-            if not await write_schedule(self.client, zone, updated):
+            if not await self._write_ble_command(CHAR_COMMAND, updated, f"SAVE zone {zone} schedule"):
                 raise RuntimeError(REPAIR_HINT)
             confirmed = await self._confirm_program_save(zone, updated)
             self.programs[zone] = confirmed
@@ -963,10 +1022,9 @@ class GalconMqttBridge:
 
         async with self.command_lock:
             if seasonal_changed:
-                await write_char(self.client, CHAR_VALVE, build_seasonal_payload(seasonal), f"SEASONAL {seasonal}%")
+                await self._write_ble_command(CHAR_VALVE, build_seasonal_payload(seasonal), f"SEASONAL {seasonal}%")
             if self.pending_rainoff_days is not None:
-                await write_char(
-                    self.client,
+                await self._write_ble_command(
                     CHAR_VALVE,
                     build_rainoff_payload(self.pending_rainoff_days),
                     f"RAIN OFF {self.pending_rainoff_days} days",
@@ -1616,18 +1674,16 @@ def main():
         help="BLE backend: local bleak (default) or esphome proxy",
     )
     parser.add_argument("--esphome-host", help="ESPHome proxy host/IP when --ble-backend esphome")
-    parser.add_argument("--esphome-port", type=int, help="ESPHome Native API port (default 6053)")
+    parser.add_argument("--esphome-port", help="ESPHome Native API port (default 6053)")
     parser.add_argument("--esphome-noise-psk", help="ESPHome API encryption key (optional)")
     parser.add_argument("--esphome-password", help="ESPHome legacy API password (optional)")
     parser.add_argument(
         "--ble-address-type",
-        choices=("auto", "public", "random"),
-        help="BLE address type for ESPHome backend (default auto)",
+        help="BLE address type for ESPHome backend: auto (default), public, or random",
     )
     parser.add_argument(
         "--esphome-scan-mode",
-        choices=("active", "passive"),
-        help="ESPHome scanner mode while discovering (default active)",
+        help="ESPHome scanner mode while discovering: active (default) or passive",
     )
     parser.add_argument("--scan-time", type=float)
     parser.add_argument(
@@ -1697,13 +1753,7 @@ def main():
     args.http_host = args.http_host or "127.0.0.1"
     args.http_port = args.http_port if args.http_port is not None else 0
     args.prefix = args.prefix or DEFAULT_PREFIX
-    args.ble_backend = (args.ble_backend or DEFAULT_BLE_BACKEND).lower()
-    args.esphome_host = args.esphome_host or ""
-    args.esphome_port = int(args.esphome_port) if args.esphome_port is not None else DEFAULT_ESPHOME_PORT
-    args.esphome_noise_psk = args.esphome_noise_psk or ""
-    args.esphome_password = args.esphome_password or ""
-    args.ble_address_type = (args.ble_address_type or DEFAULT_BLE_ADDRESS_TYPE).lower()
-    args.esphome_scan_mode = (args.esphome_scan_mode or DEFAULT_ESPHOME_SCAN_MODE).lower()
+    configure_ble_args(parser, args)
     args.scan_time = args.scan_time if args.scan_time is not None else 60.0
     args.poll_interval = args.poll_interval if args.poll_interval is not None else DEFAULT_POLL_INTERVAL
     args.keep_connected = bool(args.keep_connected)
@@ -1717,16 +1767,6 @@ def main():
         parser.error("--ble-connect-timeout must be positive")
     args.initial_refresh = args.initial_refresh if args.initial_refresh is not None else True
     args.reconnect_delay = args.reconnect_delay if args.reconnect_delay is not None else 10.0
-    if args.ble_backend not in {"local", "esphome"}:
-        parser.error("--ble-backend must be local or esphome")
-    if args.ble_address_type not in {"auto", "public", "random"}:
-        parser.error("--ble-address-type must be auto, public, or random")
-    if args.esphome_scan_mode not in {"active", "passive"}:
-        parser.error("--esphome-scan-mode must be active or passive")
-    if args.esphome_port <= 0:
-        parser.error("--esphome-port must be positive")
-    if args.ble_backend == "esphome" and not args.esphome_host:
-        parser.error("--esphome-host is required when --ble-backend esphome")
     if not args.mqtt_host:
         parser.error("--mqtt-host is required (or set mqtt_host in galcon_mqtt.json)")
 

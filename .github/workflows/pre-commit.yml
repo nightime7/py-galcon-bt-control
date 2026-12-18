@@ -24,3 +24,7 @@ jobs:
         run: python research/test_mqtt_protocol.py
       - name: Check status decoder
         run: python research/test_status_decoder.py
+      - name: Install ESPHome test dependency
+        run: python -m pip install -r requirements-esphome.txt
+      - name: Check ESPHome bridge lifecycle
+        run: python -m unittest research.test_esphome_ble

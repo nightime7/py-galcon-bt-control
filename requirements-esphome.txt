@@ -1,0 +1,2 @@
+-r requirements.txt
+aioesphomeapi>=46.33.0

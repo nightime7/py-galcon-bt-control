@@ -8,12 +8,12 @@ It is optional: the local bleak backend does not import it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 from aioesphomeapi import APIClient, BluetoothProxyFeature, BluetoothScannerMode
-from aioesphomeapi.core import to_human_readable_address
+from aioesphomeapi.core import BluetoothConnectionDroppedError, TimeoutAPIError, to_human_readable_address
 from aioesphomeapi.model import BluetoothScannerStateResponse
 
 
@@ -138,7 +138,6 @@ class EsphomeBleProxy:
         self._api: APIClient | None = None
         self._connect_lock = asyncio.Lock()
         self._feature_flags = 0
-        self._device_info: Any = None
         self._scanner_mode: BluetoothScannerMode | None = None
         self._remove_connection_callback: Callable[[], None] | None = None
         self._remove_adv_callback: Callable[[], None] | None = None
@@ -152,7 +151,7 @@ class EsphomeBleProxy:
 
     @property
     def api(self) -> APIClient:
-        if self._api is None:
+        if self._api is None or not self._api.is_connected:
             raise RuntimeError("ESPHome API is not connected")
         return self._api
 
@@ -211,8 +210,8 @@ class EsphomeBleProxy:
         if remove is not None:
             try:
                 remove()
-            except Exception:  # noqa: BLE001,S110
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"ESPHome advertisement unsubscribe failed: {exc}")
         self._seen_devices.clear()
 
     def _signal_found(self) -> None:
@@ -252,25 +251,32 @@ class EsphomeBleProxy:
                     self._signal_found()
 
     def _on_connection_closed(self, event: Any) -> None:
-        reason = getattr(event, "reason", None)
-        self._log(f"ESPHome API connection closed ({reason!r}); will reconnect on demand")
+        self._signal_found()
+        if not event.expected_disconnect:
+            self._log(f"ESPHome API connection closed ({event.reason!r}); will reconnect on demand")
+
+    async def _disconnect_api(self) -> None:
+        api, self._api = self._api, None
+        self._feature_flags = 0
+        self._scanner_mode = None
+        remove, self._remove_connection_callback = self._remove_connection_callback, None
+        if remove is not None:
+            remove()
+        self._signal_found()
+        self._stop_adv_subscription()
+        if api is not None:
+            try:
+                await api.disconnect()
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"ESPHome API disconnect failed: {exc}")
+            finally:
+                api.force_disconnect()
 
     async def ensure_connected(self) -> None:
         async with self._connect_lock:
             if self._api is not None and self._api.is_connected:
                 return
-            if self._api is not None:
-                old = self._api
-                self._api = None
-                self._stop_adv_subscription()
-                remove = self._remove_connection_callback
-                self._remove_connection_callback = None
-                if remove is not None:
-                    remove()
-                try:
-                    await old.disconnect()
-                except Exception:  # noqa: BLE001,S110
-                    pass
+            await self._disconnect_api()
             api = APIClient(
                 self.host,
                 self.port,
@@ -278,37 +284,27 @@ class EsphomeBleProxy:
                 noise_psk=self.noise_psk,
             )
             self._log(f"Connecting to ESPHome API at {self.host}:{self.port}")
-            await api.connect(login=True)
-            info = await api.device_info()
-            self._device_info = info
-            self._feature_flags = info.bluetooth_proxy_feature_flags_compat(api.api_version)
-            if not (self._feature_flags & int(BluetoothProxyFeature.ACTIVE_CONNECTIONS)):
-                await api.disconnect()
-                raise RuntimeError("ESPHome device does not advertise Bluetooth active-connection proxy support")
             self._api = api
-            self._remove_connection_callback = api.add_connection_closed_callback(self._on_connection_closed)
-            self._start_adv_subscription(api)
+            try:
+                await api.connect(login=True)
+                info = await api.device_info()
+                self._feature_flags = info.bluetooth_proxy_feature_flags_compat(api.api_version)
+                if not (self._feature_flags & int(BluetoothProxyFeature.ACTIVE_CONNECTIONS)):
+                    raise RuntimeError("ESPHome device does not advertise Bluetooth active-connection proxy support")
+                self._remove_connection_callback = api.add_connection_closed_callback(self._on_connection_closed)
+                self._start_adv_subscription(api)
+                if not api.is_connected:
+                    raise RuntimeError("ESPHome API disconnected during setup")
+            except (Exception, asyncio.CancelledError):
+                await self._disconnect_api()
+                raise
             name = getattr(info, "name", "") or self.host
             version = getattr(info, "esphome_version", "")
             self._log(f"ESPHome API connected to {name} ({version})")
 
     async def stop(self) -> None:
         async with self._connect_lock:
-            api = self._api
-            self._api = None
-            self._stop_adv_subscription()
-            remove = self._remove_connection_callback
-            self._remove_connection_callback = None
-            if remove is not None:
-                try:
-                    remove()
-                except Exception:  # noqa: BLE001,S110
-                    pass
-            if api is not None:
-                try:
-                    await api.disconnect()
-                except Exception as exc:  # noqa: BLE001
-                    self._log(f"ESPHome API disconnect failed: {exc}")
+            await self._disconnect_api()
 
     async def _get_scanner_mode(self) -> BluetoothScannerMode | None:
         api = self.api
@@ -353,6 +349,8 @@ class EsphomeBleProxy:
                 await asyncio.wait_for(event.wait(), timeout=scan_time)
             except asyncio.TimeoutError:
                 pass
+            if self._api is not api or not api.is_connected:
+                raise RuntimeError("ESPHome API disconnected during discovery")
         finally:
             self._scan_event = None
             self._scan_loop = None
@@ -361,12 +359,13 @@ class EsphomeBleProxy:
             found = self._scan_found or self._scan_fallback
             self._scan_found = None
             self._scan_fallback = None
-            restore = previous_mode or BluetoothScannerMode.PASSIVE
-            try:
-                api.bluetooth_scanner_set_mode(restore)  # sync
-                self._scanner_mode = restore
-            except Exception as exc:  # noqa: BLE001
-                self._log(f"Failed to restore ESPHome scanner mode: {exc}")
+            if self._api is api and api.is_connected:
+                restore = previous_mode if previous_mode is not None else BluetoothScannerMode.PASSIVE
+                try:
+                    api.bluetooth_scanner_set_mode(restore)
+                    self._scanner_mode = restore
+                except Exception as exc:  # noqa: BLE001
+                    self._log(f"Failed to restore ESPHome scanner mode: {exc}")
 
         if found is not None:
             self._log(f"Found {found}")
@@ -397,38 +396,35 @@ class EsphomeBleClient:
         self._device = device
         self._timeout = float(timeout)
         self._disconnected_callback = disconnected_callback
+        self._api: APIClient | None = None
         self._connected = False
         self._char_handles: dict[str, int] = {}
-        self._notify_removers: dict[str, Callable[[], None]] = {}
+        self._notifications: dict[str, tuple[Callable[[], Awaitable[None]], Callable[[], None]]] = {}
         self._remove_connect_cb: Callable[[], None] | None = None
         self._remove_api_closed_cb: Callable[[], None] | None = None
-        self._disconnect_notified = False
 
     @property
     def is_connected(self) -> bool:
-        return self._connected and self._proxy._api is not None and self._proxy.api.is_connected
+        return self._connected and self._api is not None and self._api.is_connected
 
     def _log(self, message: str) -> None:
         self._proxy._log(message)
 
     def _handle_disconnect(self) -> None:
-        was_connected = self._connected or bool(self._notify_removers) or self._remove_connect_cb is not None
+        was_connected = self._connected
         self._connected = False
+        self._api = None
         self._char_handles.clear()
-        for key, remover in list(self._notify_removers.items()):
-            try:
-                remover()
-            except Exception:  # noqa: BLE001,S110
-                pass
-            self._notify_removers.pop(key, None)
-        if self._remove_connect_cb is not None:
-            try:
-                self._remove_connect_cb()
-            except Exception:  # noqa: BLE001,S110
-                pass
-            self._remove_connect_cb = None
-        if was_connected and not self._disconnect_notified:
-            self._disconnect_notified = True
+        notifications, self._notifications = self._notifications, {}
+        for _, remove in notifications.values():
+            remove()
+        remove_connect, self._remove_connect_cb = self._remove_connect_cb, None
+        if remove_connect is not None:
+            remove_connect()
+        remove_api_closed, self._remove_api_closed_cb = self._remove_api_closed_cb, None
+        if remove_api_closed is not None:
+            remove_api_closed()
+        if was_connected:
             callback = self._disconnected_callback
             if callback is not None:
                 try:
@@ -439,93 +435,70 @@ class EsphomeBleClient:
     def _on_api_closed(self, _event: Any) -> None:
         self._handle_disconnect()
 
-    def _on_connection_state(self, connected: bool, mtu: int, error: int) -> None:
-        if not connected:
-            self._log(f"ESPHome BLE link to {self._device.address} closed (mtu={mtu}, error={error})")
-            self._handle_disconnect()
-        else:
-            self._connected = True
-
     async def connect(self) -> None:
         await self._proxy.ensure_connected()
         api = self._proxy.api
-        self._disconnect_notified = False
-        connected_future: asyncio.Future[tuple[bool, int, int]] = asyncio.get_running_loop().create_future()
+        self._api = api
+        self._remove_api_closed_cb = api.add_connection_closed_callback(self._on_api_closed)
+        connection_error = 0
 
         def on_state(connected: bool, mtu: int, error: int) -> None:
-            if not connected_future.done():
-                connected_future.set_result((connected, mtu, error))
-            self._on_connection_state(connected, mtu, error)
+            nonlocal connection_error
+            if self._api is not api:
+                return
+            connection_error = error
+            if connected:
+                self._connected = True
+            else:
+                self._log(f"ESPHome BLE link to {self._device.address} closed (mtu={mtu}, error={error})")
+                self._handle_disconnect()
 
-        self._remove_connect_cb = await api.bluetooth_device_connect(
-            self._device.address_int,
-            on_state,
-            timeout=self._timeout,
-            feature_flags=self._proxy.feature_flags,
-            address_type=self._proxy.configured_address_type(self._device.address_type),
-        )
         try:
-            connected, _mtu, error = await asyncio.wait_for(connected_future, timeout=self._timeout)
-        except Exception:
-            try:
-                await api.bluetooth_device_disconnect(self._device.address_int)
-            except Exception:  # noqa: BLE001,S110
-                pass
-            if self._remove_connect_cb is not None:
-                try:
-                    self._remove_connect_cb()
-                except Exception:  # noqa: BLE001,S110
-                    pass
-                self._remove_connect_cb = None
-            self._connected = False
-            raise
-        if not connected or error:
-            if self._remove_connect_cb is not None:
-                try:
-                    self._remove_connect_cb()
-                except Exception:  # noqa: BLE001,S110
-                    pass
-                self._remove_connect_cb = None
-            self._connected = False
-            raise RuntimeError(
-                f"ESPHome BLE connect to {self._device.address} failed (connected={connected}, error={error})"
+            # aioesphomeapi invokes on_state before returning and cleans up a
+            # failed/cancelled connect request itself.
+            remove = await api.bluetooth_device_connect(
+                self._device.address_int,
+                on_state,
+                timeout=self._timeout,
+                feature_flags=self._proxy.feature_flags,
+                address_type=self._proxy.configured_address_type(self._device.address_type),
             )
-
-        try:
+            if self._api is api:
+                self._remove_connect_cb = remove
+            else:
+                remove()
+            if not self.is_connected or connection_error:
+                raise RuntimeError(f"ESPHome BLE connect to {self._device.address} failed (error={connection_error})")
             services = await api.bluetooth_gatt_get_services(self._device.address_int)
-            self._char_handles = {}
+            self._connected_api()
             for service in services.services:
                 for char in service.characteristics:
                     self._char_handles[normalize_uuid(char.uuid)] = int(char.handle)
             if not self._char_handles:
                 raise RuntimeError("ESPHome BLE service discovery returned no characteristics")
-            self._remove_api_closed_cb = api.add_connection_closed_callback(self._on_api_closed)
-            self._connected = True
             self._log(f"ESPHome BLE connected to {self._device.address} ({len(self._char_handles)} chars)")
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await self.disconnect()
             raise
 
     async def disconnect(self) -> None:
-        api = self._proxy._api
-        address_int = self._device.address_int
-        for uuid in list(self._notify_removers):
-            try:
-                await self.stop_notify(uuid)
-            except Exception:  # noqa: BLE001,S110
-                pass
-        if api is not None:
-            try:
-                await api.bluetooth_device_disconnect(address_int)
-            except Exception:  # noqa: BLE001,S110
-                pass
-        self._handle_disconnect()
-        if self._remove_api_closed_cb is not None:
-            try:
-                self._remove_api_closed_cb()
-            except Exception:  # noqa: BLE001,S110
-                pass
-            self._remove_api_closed_cb = None
+        api = self._api
+        try:
+            if api is not None and api.is_connected and self._remove_connect_cb is not None:
+                await api.bluetooth_device_disconnect(self._device.address_int)
+        except asyncio.CancelledError:
+            api.force_disconnect()
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"ESPHome BLE disconnect failed: {exc}")
+            api.force_disconnect()
+        finally:
+            self._handle_disconnect()
+
+    def _connected_api(self) -> APIClient:
+        if self._api is None or not self.is_connected:
+            raise RuntimeError("ESPHome BLE link is disconnected")
+        return self._api
 
     def _handle_for_uuid(self, uuid: str) -> int:
         normalized = normalize_uuid(uuid)
@@ -536,68 +509,60 @@ class EsphomeBleClient:
             raise RuntimeError(f"Unknown GATT characteristic {uuid!r}; known: {known}") from exc
 
     async def read_gatt_char(self, uuid: str) -> bytes:
-        await self._proxy.ensure_connected()
+        api = self._connected_api()
         handle = self._handle_for_uuid(uuid)
-        data = await self._proxy.api.bluetooth_gatt_read(self._device.address_int, handle, timeout=self._timeout)
+        try:
+            data = await api.bluetooth_gatt_read(self._device.address_int, handle, timeout=self._timeout)
+        except (BluetoothConnectionDroppedError, TimeoutAPIError):
+            await self.disconnect()
+            raise
         return bytes(data)
 
     async def write_gatt_char(self, uuid: str, payload: bytes | bytearray | memoryview, response: bool = True) -> None:
-        await self._proxy.ensure_connected()
+        api = self._connected_api()
         handle = self._handle_for_uuid(uuid)
-        await self._proxy.api.bluetooth_gatt_write(
-            self._device.address_int,
-            handle,
-            bytes(payload),
-            response=bool(response),
-            timeout=self._timeout,
-        )
+        try:
+            await api.bluetooth_gatt_write(
+                self._device.address_int,
+                handle,
+                bytes(payload),
+                response=bool(response),
+                timeout=self._timeout,
+            )
+        except (BluetoothConnectionDroppedError, TimeoutAPIError):
+            await self.disconnect()
+            raise
 
     async def start_notify(self, uuid: str, callback: Callable[[Any, bytes], Any]) -> None:
-        await self._proxy.ensure_connected()
+        api = self._connected_api()
         handle = self._handle_for_uuid(uuid)
         normalized = normalize_uuid(uuid)
 
         def on_notify(_handle: int, data: bytearray) -> None:
-            callback(uuid, bytes(data))
+            if self.is_connected:
+                callback(uuid, bytes(data))
 
-        stop_notify, remove_callback = await self._proxy.api.bluetooth_gatt_start_notify(
-            self._device.address_int,
-            handle,
-            on_notify,
-            timeout=self._timeout,
-        )
-        # Keep a sync remover for disconnect/loss paths.
-        self._notify_removers[normalized] = remove_callback
-        # Also remember async stop for explicit stop_notify() calls.
-        setattr(self, f"_stop_notify_async_{handle}", stop_notify)
+        try:
+            stop, remove = await api.bluetooth_gatt_start_notify(
+                self._device.address_int,
+                handle,
+                on_notify,
+                timeout=self._timeout,
+            )
+        except asyncio.CancelledError:
+            # aioesphomeapi may leave a callback registered if cancelled before
+            # returning its remover. Closing the API also releases the BLE slot.
+            api.force_disconnect()
+            raise
+        if not self.is_connected:
+            remove()
+            self._connected_api()
+        self._notifications[normalized] = stop, remove
 
     async def stop_notify(self, uuid: str) -> None:
-        normalized = normalize_uuid(uuid)
-        handle = self._char_handles.get(normalized)
-        remove = self._notify_removers.pop(normalized, None)
-        stop_async = getattr(self, f"_stop_notify_async_{handle}", None) if handle is not None else None
-        if stop_async is not None:
+        if notification := self._notifications.pop(normalize_uuid(uuid), None):
+            stop, remove = notification
             try:
-                await stop_async()
-            except Exception:  # noqa: BLE001
-                if remove is not None:
-                    try:
-                        remove()
-                    except Exception:  # noqa: BLE001,S110
-                        pass
+                await stop()
             finally:
-                try:
-                    delattr(self, f"_stop_notify_async_{handle}")
-                except AttributeError:
-                    pass
-            return
-        if remove is not None:
-            try:
                 remove()
-            except Exception:  # noqa: BLE001,S110
-                pass
-        if handle is not None and self._proxy._api is not None:
-            try:
-                self._proxy.api.bluetooth_gatt_stop_notify(self._device.address_int, handle)
-            except Exception:  # noqa: BLE001,S110
-                pass
