@@ -314,13 +314,15 @@ def decode_device_status_details(status: bytes):
     if len(status) < 17:
         return None
     flags = status[9]
+    # Treat negative-looking readbacks as expired; the firmware encoding is unconfirmed.
+    rainoff_days = max(0, int.from_bytes(status[12:13], "little", signed=True))
     valve_counts = (0, 1, 2, 4, 6, 9, 12, 12)
     return {
         "sensor_wet": bool(flags & 0x01),
         "master_open": bool(flags & 0x02),
         "fertilizer": bool(flags & 0x04),
         "ac_present": bool(flags & 0x08),
-        "rainoff_days": status[12],
+        "rainoff_days": rainoff_days,
         "valve_count": valve_counts[status[13] & 0x07],
         "supply_type": "DC" if status[13] & 0x08 else "AC",
         "firmware_version": status[14],

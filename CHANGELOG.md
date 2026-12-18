@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Added an optional ESPHome Bluetooth Proxy backend for the MQTT bridge.
+  Set `ble_backend: "esphome"` to run the existing Galcon protocol through an
+  ESPHome Native API BLE proxy (`aioesphomeapi`) instead of local `bleak`.
+- Added ESPHome proxy configuration/CLI options (`esphome_host`,
+  `esphome_port`, `esphome_noise_psk`, `esphome_password`,
+  `ble_address_type`, `esphome_scan_mode`) and a diagnostic probe script at
+  `research/probe_esphome_galcon.py`.
+- Documented local and ESPHome backend setup for the installed Windows bridge
+  and for source users. The Windows MSI bundles ESPHome support.
+- The next refresh or scheduled poll recovers from a proxy or controller
+  disconnect without replaying failed commands.
+- Report 0 rain-off days for negative-looking controller readback values,
+  including the 254-day reading reported in
+  [#5](https://github.com/nightime7/py-galcon-bt-control/issues/5). Rain-off
+  commands are unchanged.
+- Thanks to [@elad-eyal](https://github.com/elad-eyal) for contributing the
+  ESPHome backend in
+  [PR #7](https://github.com/nightime7/py-galcon-bt-control/pull/7).
+
 ## 1.2.39 - 2026-12-13
 
 ### Added

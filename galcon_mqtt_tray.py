@@ -20,8 +20,9 @@ from galcon_mqtt import (
     DEFAULT_IDLE_GRACE,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PREFIX,
-    GalconMqttBridge,
     MQTT_CONFIG_PATH,
+    GalconMqttBridge,
+    configure_ble_args,
     load_mqtt_config,
 )
 
@@ -98,6 +99,13 @@ def build_args(argv=None):
     parser.add_argument("--http-port", type=int)
     parser.add_argument("--prefix")
     parser.add_argument("--mac")
+    parser.add_argument("--ble-backend")
+    parser.add_argument("--esphome-host")
+    parser.add_argument("--esphome-port")
+    parser.add_argument("--esphome-noise-psk")
+    parser.add_argument("--esphome-password")
+    parser.add_argument("--ble-address-type")
+    parser.add_argument("--esphome-scan-mode")
     parser.add_argument("--scan-time", type=float)
     parser.add_argument("--poll-interval", type=float)
     parser.add_argument("--keep-connected", action="store_true", default=None)
@@ -120,6 +128,7 @@ def build_args(argv=None):
     args.http_host = args.http_host or "127.0.0.1"
     args.http_port = args.http_port if args.http_port is not None else 0
     args.prefix = args.prefix or DEFAULT_PREFIX
+    configure_ble_args(parser, args)
     args.scan_time = args.scan_time if args.scan_time is not None else 60.0
     args.poll_interval = args.poll_interval if args.poll_interval is not None else DEFAULT_POLL_INTERVAL
     args.keep_connected = bool(args.keep_connected)
@@ -194,16 +203,17 @@ class TrayApp:
 
     async def _run_bridge(self):
         self.loop = asyncio.get_running_loop()
-        self.bridge = GalconMqttBridge(self.args)
-        self.bridge.state_change_callback = self._refresh_menu
-        self.bridge.log_callback = self._capture_log
         try:
+            self.bridge = GalconMqttBridge(self.args)
+            self.bridge.state_change_callback = self._refresh_menu
+            self.bridge.log_callback = self._capture_log
             await self.bridge.start()
         except Exception as exc:  # noqa: BLE001
             self.bridge_error = exc
             self._capture_log(f"MQTT bridge stopped: {type(exc).__name__}: {exc}")
         finally:
-            await self.bridge.stop()
+            if self.bridge is not None:
+                await self.bridge.stop()
 
     def _bridge_thread(self):
         asyncio.run(self._run_bridge())
