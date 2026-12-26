@@ -410,6 +410,30 @@ class GalconMqttBridge:
             return 200, self._status_json()
         if method == "GET" and path == "/api/programs":
             return 200, {str(zone): self._program_json(record) for zone, record in self.programs.items()}
+        path_parts = path.strip("/").split("/")
+        is_program_update = (
+            method == "POST"
+            and len(path_parts) == 4
+            and path_parts[:2] == ["api", "zone"]
+            and path_parts[3] == "program"
+        )
+        if is_program_update:
+            zone = int(path_parts[2])
+            if not 1 <= zone <= ZONE_COUNT:
+                raise ValueError("zone must be 1-4")
+            changes = json.loads(body.decode("utf-8")) if body else None
+            if not isinstance(changes, dict):
+                raise ValueError("program body must be a JSON object")
+            await self._handle_mqtt(
+                self.topic(f"zone/{zone}/program/set"),
+                json.dumps(changes).encode("utf-8"),
+            )
+            record = self.programs.get(zone)
+            return 200, {
+                "success": True,
+                "zone": zone,
+                "program": self._program_json(record) if record else None,
+            }
         if method == "POST" and path == "/api/refresh":
             asyncio.create_task(self._handle_mqtt(self.topic("refresh"), b"refresh"))
             return 202, {"accepted": True}
@@ -445,12 +469,38 @@ class GalconMqttBridge:
 
     def _program_json(self, record):
         days = record[4]
+        cyclic = bool(days & 0x80)
+        next_run = self._next_program_run(record)
         return {
+            "zone": record[0],
+            "record": record.hex(),
             "duration_minutes": record[1] * 60 + record[2],
-            "mode": "cyclic" if days & 0x80 else "weekly",
+            "mode": "cyclic" if cyclic else "weekly",
+            "enabled": next_run is not None,
             "days_mask": days & 0x7F,
+            "weekdays": {
+                day: bool(days & (1 << index))
+                for index, day in enumerate(WEEKDAY_SLUGS)
+            },
             "start_hour": record[5],
             "start_minute": record[6],
+            "windows": [
+                {
+                    "enabled": record[position] != 0xFF,
+                    "hour": None if record[position] == 0xFF else record[position],
+                    "minute": None if record[position] == 0xFF else record[position + 1],
+                }
+                for position in (5, 7, 9, 11)
+            ],
+            "next_run": next_run.isoformat() if next_run else None,
+            **(
+                {
+                    "start_in_days": max(0, record[13] - 0x80),
+                    "cadence_days": max(0, record[14] - 0xC0),
+                }
+                if cyclic
+                else {}
+            ),
         }
 
     def _start_mqtt(self):

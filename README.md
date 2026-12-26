@@ -350,10 +350,29 @@ python galcon_mqtt.py --mqtt-host homeassistant.local `
 ```
 
 Endpoints include `GET /api/status`, `GET /api/programs`,
-`POST /api/refresh`, `POST /api/zone/<zone>/set`, and device setting POST
-endpoints. The API has no authentication; do not expose it outside a trusted
-network or bind it publicly without a secured reverse proxy. Set `http_port`
-to `0` to disable it.
+`POST /api/refresh`, `POST /api/zone/<zone>/set`,
+`POST /api/zone/<zone>/program`, and device setting POST endpoints.
+`GET /api/programs` returns each zone's complete schedule, including its raw
+20-byte `record`, weekly days, all four start windows, and cyclic fields where
+applicable. The program POST accepts the same JSON changes as the MQTT
+`zone/<zone>/program/set` command and waits for the Galcon to accept and return
+the saved schedule:
+
+```json
+{
+  "duration": 15,
+  "weekdays": {"monday": true, "wednesday": true},
+  "windows": [
+    {"window": 1, "hour": 7, "minute": 30},
+    {"window": 2, "enabled": false}
+  ]
+}
+```
+
+To restore or write an exact schedule record, POST a JSON object with the
+`record` field set to its 40 hexadecimal characters. The API has no
+authentication; do not expose it outside a trusted network or bind it publicly
+without a secured reverse proxy. Set `http_port` to `0` to disable it.
 
 ## Build The Installer
 
