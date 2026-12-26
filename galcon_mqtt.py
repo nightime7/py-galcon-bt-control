@@ -66,9 +66,11 @@ from control_galcon import (
     decode_device_status_details,
     decode_seasonal_percent,
     find_device,
+    is_schedule_record,
     load_saved_mac,
     modify_schedule,
     read_schedule,
+    validate_schedule_record,
     write_char,
 )
 
@@ -179,6 +181,76 @@ def apply_program_changes(record, changes):
             updated[position] = 0xFF
             updated[position + 1] = 0
     return bytes(updated)
+
+
+def validate_http_program_changes(changes):
+    def check_fields(fields, allowed):
+        unknown = fields.keys() - allowed
+        if unknown:
+            raise ValueError(f"unknown program field: {min(unknown)}")
+
+    def check_int(fields, field, minimum, maximum):
+        if field in fields and (type(fields[field]) is not int or not minimum <= fields[field] <= maximum):
+            raise ValueError(f"{field} must be an integer from {minimum} to {maximum}")
+
+    def check_window(fields, require_number):
+        if require_number and "window" not in fields:
+            raise ValueError("each windows item must specify a window number")
+        check_int(fields, "window", 1, 3)
+        check_int(fields, "hour", 0, 23)
+        check_int(fields, "minute", 0, 59)
+        if "enabled" in fields and not isinstance(fields["enabled"], bool):
+            raise ValueError("enabled must be true or false")
+        if not fields.keys() & {"hour", "minute", "enabled"}:
+            raise ValueError("window edit must specify hour, minute, or enabled")
+        if fields.get("enabled") is False and fields.keys() & {"hour", "minute"}:
+            raise ValueError("cannot specify a time when disabling a window")
+
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("program body must be a nonempty JSON object")
+    window_fields = {"window", "hour", "minute", "enabled"}
+    check_fields(changes, window_fields | {"duration", "days", "weekdays", "cadence", "start_in", "windows"})
+    check_int(changes, "duration", 0, 600)
+    check_int(changes, "days", 0, 128)
+    check_int(changes, "cadence", 1, 63)
+    check_int(changes, "start_in", 0, 127)
+    if changes.get("days") == 128 and not {"cadence", "start_in"} <= changes.keys():
+        raise ValueError("setting cyclic mode requires both cadence and start_in")
+    if "weekdays" in changes:
+        weekdays = changes["weekdays"]
+        if not isinstance(weekdays, dict) or not weekdays:
+            raise ValueError("weekdays must be a nonempty JSON object")
+        if weekdays.keys() - set(WEEKDAY_SLUGS):
+            raise ValueError("weekdays contains an unknown day")
+        if not all(isinstance(enabled, bool) for enabled in weekdays.values()):
+            raise ValueError("weekday values must be true or false")
+        if changes.get("days") == 128:
+            raise ValueError("weekdays cannot be set in cyclic mode")
+    if changes.keys() & {"cadence", "start_in"} and ("weekdays" in changes or changes.get("days", 128) < 128):
+        raise ValueError("cadence and start_in require cyclic mode")
+    if "windows" in changes:
+        windows = changes["windows"]
+        if changes.keys() & window_fields:
+            raise ValueError("use windows or a single window edit, not both")
+        if not isinstance(windows, list) or not windows:
+            raise ValueError("windows must be a nonempty JSON array")
+        seen = set()
+        for fields in windows:
+            if not isinstance(fields, dict):
+                raise ValueError("each windows item must be a JSON object")
+            check_fields(fields, window_fields)
+            check_window(fields, require_number=True)
+            if fields["window"] in seen:
+                raise ValueError("each window can be edited only once")
+            seen.add(fields["window"])
+    elif changes.keys() & window_fields:
+        check_window(changes, require_number="enabled" in changes)
+
+
+def http_program_settings(record):
+    cyclic = bool(record[4] & 0x80)
+    windows = tuple(None if record[pos] == 0xFF else record[pos : pos + 2] for pos in (5, 7, 9))
+    return record[1:3], record[4], windows, record[13:15] if cyclic else None
 
 
 def build_zone_command_payload(zone, value, default_minutes=1):
@@ -410,6 +482,25 @@ class GalconMqttBridge:
             return 200, self._status_json()
         if method == "GET" and path == "/api/programs":
             return 200, {str(zone): self._program_json(record) for zone, record in self.programs.items()}
+        path_parts = path.strip("/").split("/")
+        is_program_update = (
+            method == "POST"
+            and len(path_parts) == 4
+            and path_parts[:2] == ["api", "zone"]
+            and path_parts[3] == "program"
+        )
+        if is_program_update:
+            zone = int(path_parts[2])
+            if not 1 <= zone <= ZONE_COUNT:
+                raise ValueError("zone must be 1-4")
+            changes = json.loads(body.decode("utf-8")) if body else None
+            validate_http_program_changes(changes)
+            try:
+                record = await self._set_http_program(zone, changes)
+            except RuntimeError as exc:
+                self.log(str(exc))
+                return 503, {"error": str(exc)}
+            return 200, {"success": True, "zone": zone, "program": self._program_json(record)}
         if method == "POST" and path == "/api/refresh":
             asyncio.create_task(self._handle_mqtt(self.topic("refresh"), b"refresh"))
             return 202, {"accepted": True}
@@ -445,12 +536,35 @@ class GalconMqttBridge:
 
     def _program_json(self, record):
         days = record[4]
+        cyclic = bool(days & 0x80)
+        next_run = self._next_program_run(record)
         return {
+            "zone": record[0],
+            "record": record.hex(),
             "duration_minutes": record[1] * 60 + record[2],
-            "mode": "cyclic" if days & 0x80 else "weekly",
+            "mode": "cyclic" if cyclic else "weekly",
+            "enabled": next_run is not None,
             "days_mask": days & 0x7F,
+            "weekdays": {day: bool(days & (1 << index)) for index, day in enumerate(WEEKDAY_SLUGS)},
             "start_hour": record[5],
             "start_minute": record[6],
+            "windows": [
+                {
+                    "enabled": record[position] != 0xFF,
+                    "hour": None if record[position] == 0xFF else record[position],
+                    "minute": None if record[position] == 0xFF else record[position + 1],
+                }
+                for position in (5, 7, 9, 11)
+            ],
+            "next_run": next_run.isoformat() if next_run else None,
+            **(
+                {
+                    "start_in_days": max(0, record[13] - 0x80),
+                    "cadence_days": max(0, record[14] - 0xC0),
+                }
+                if cyclic
+                else {}
+            ),
         }
 
     def _start_mqtt(self):
@@ -802,7 +916,7 @@ class GalconMqttBridge:
                 record = await read_schedule(client, zone, display=False)
                 if not client.is_connected:
                     raise RuntimeError("BLE link closed while reading programs")
-                if record:
+                if is_schedule_record(record, zone):
                     self.programs[zone] = record
                     self._publish_program(zone, record)
 
@@ -944,27 +1058,57 @@ class GalconMqttBridge:
                 updated = bytes.fromhex(str(raw_record))
             except ValueError as exc:
                 raise ValueError("program record must be hexadecimal") from exc
-            if len(updated) != 20:
-                raise ValueError("program record must contain exactly 20 bytes")
             async with self.command_lock:
-                if not await self._write_ble_command(CHAR_COMMAND, updated, f"SAVE zone {zone} schedule"):
-                    raise RuntimeError(REPAIR_HINT)
-                confirmed = await self._confirm_program_save(zone, updated)
-                self.programs[zone] = confirmed
-                self._publish_program(zone, confirmed)
+                await self._save_program(zone, updated)
             return
-        record = self.programs.get(zone)
-        if record is None:
-            record = await read_schedule(self.client, zone, display=False)
-        if record is None:
-            raise RuntimeError(f"could not read zone {zone} program")
-        updated = apply_program_changes(record, changes)
         async with self.command_lock:
-            if not await self._write_ble_command(CHAR_COMMAND, updated, f"SAVE zone {zone} schedule"):
-                raise RuntimeError(REPAIR_HINT)
-            confirmed = await self._confirm_program_save(zone, updated)
-            self.programs[zone] = confirmed
-            self._publish_program(zone, confirmed)
+            record = self.programs.get(zone)
+            if record is None:
+                record = await read_schedule(self.client, zone, display=False)
+            if not is_schedule_record(record, zone):
+                raise RuntimeError(f"could not read zone {zone} program")
+            await self._save_program(zone, apply_program_changes(record, changes))
+
+    async def _set_http_program(self, zone, changes):
+        async with self.request_lock:
+            if not self.args.keep_connected:
+                self._reset_idle_disconnect()
+            confirmed = None
+            try:
+                await self._ensure_ble_connected()
+                async with self.command_lock:
+                    record = await read_schedule(self.client, zone, display=False)
+                    if not is_schedule_record(record, zone):
+                        raise RuntimeError(f"could not read zone {zone} program")
+                    was_cyclic = bool(record[4] & 0x80)
+                    cyclic = "weekdays" not in changes and bool(changes.get("days", record[4]) & 0x80)
+                    if not cyclic and changes.keys() & {"cadence", "start_in"}:
+                        raise ValueError("cadence and start_in require cyclic mode")
+                    for edit in changes.get("windows", [changes]):
+                        position = 5 + (edit.get("window", 1) - 1) * 2
+                        if "minute" in edit and "hour" not in edit and record[position] == 0xFF:
+                            raise ValueError("setting a time on a disabled window requires an hour")
+                    updated = apply_program_changes(record, changes)
+                    if not was_cyclic and not cyclic:
+                        # Only a transition to weekly requires rewriting the internal bytes.
+                        updated = updated[:11] + record[11:15] + updated[15:]
+                    confirmed = await self._save_program(zone, updated, settings=http_program_settings)
+                return confirmed
+            finally:
+                if not self.args.keep_connected and not self.stop_event.is_set():
+                    if confirmed is not None:
+                        self._arm_idle_disconnect()
+                    else:
+                        await self._disconnect_ble()
+
+    async def _save_program(self, zone, updated, settings=None):
+        validate_schedule_record(updated, zone)
+        if not await self._write_ble_command(CHAR_COMMAND, updated, f"SAVE zone {zone} schedule"):
+            raise RuntimeError(REPAIR_HINT)
+        confirmed = await self._confirm_program_save(zone, updated, settings)
+        self.programs[zone] = confirmed
+        self._publish_program(zone, confirmed)
+        return confirmed
 
     def _set_pending_seasonal_percent(self, value):
         value = int(value)
@@ -1184,11 +1328,15 @@ class GalconMqttBridge:
         self._publish_pending_program_flag(zone)
         self.log(f"Zone {zone} pending program changes committed")
 
-    async def _confirm_program_save(self, zone, requested):
+    async def _confirm_program_save(self, zone, requested, settings=None):
+        expected = settings(requested) if settings else requested[:15]
         for _attempt in range(10):
             await asyncio.sleep(0.6)
             confirmed = await read_schedule(self.client, zone, display=False)
-            if confirmed and confirmed[:15] == requested[:15]:
+            if not is_schedule_record(confirmed, zone):
+                continue
+            actual = settings(confirmed) if settings else confirmed[:15]
+            if actual == expected:
                 return confirmed
         raise RuntimeError(f"Zone {zone} schedule was not accepted by the controller")
 
