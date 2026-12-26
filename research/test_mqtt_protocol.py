@@ -11,7 +11,7 @@ import json
 import sys
 import threading
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import galcon_mqtt as mqtt_module  # noqa: E402
@@ -22,6 +22,8 @@ from control_galcon import (  # noqa: E402
     decode_battery_status,
     decode_device_status_details,
     decode_seasonal_percent,
+    read_schedule,
+    write_schedule,
 )
 from galcon_mqtt import (  # noqa: E402
     GalconMqttBridge,
@@ -214,6 +216,118 @@ async def check_pending_device_failures(args):
         assert bridge.seasonal_percent == (seasonal if seasonal is not None else original_seasonal)
         assert bridge.rainoff_days == (rainoff if rainoff is not None else original_rainoff)
         assert bridge.ble_connect_calls == 2
+
+
+async def check_schedule_api(args):
+    bridge = GalconMqttBridge(args)
+    bridge.mqtt = FakeMqtt()
+    bridge._ensure_ble_connected = AsyncMock()
+    bridge._disconnect_ble = AsyncMock()
+    bridge._arm_idle_disconnect = Mock()
+    bridge._write_ble_command = AsyncMock(return_value=True)
+
+    async def post(changes):
+        body = json.dumps(changes).encode()
+        reader = asyncio.StreamReader()
+        reader.feed_data(f"POST /api/zone/2/program HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        reader.feed_eof()
+        writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
+        await bridge._handle_http(reader, writer)
+        headers, response = writer.write.call_args.args[0].split(b"\r\n\r\n", 1)
+        return int(headers.split()[1]), json.loads(response)
+
+    fresh = bytes((2, 0, 15, 42, 1, 6, 30, 255, 0, 255, 0, 23, 0, 128, 0, 1, 2, 3, 4, 5))
+    cached = fresh[:2] + bytes((5,)) + fresh[3:]
+    bridge.programs[2] = cached
+    with patch.object(mqtt_module, "read_schedule", new_callable=AsyncMock) as read:
+        for changes in (
+            {},
+            {"record": None},
+            {"duration": True},
+            {"duration": 601},
+            {"weekdays": {"monday": "false"}},
+            {"window": 4, "hour": 7},
+            {"windows": [{"window": 4, "enabled": False}]},
+            {"windows": [{"window": 2, "enabled": True, "duration": 20}]},
+            {"windows": [{"window": 2, "hour": 9}], "hour": 8},
+        ):
+            status, response = await post(changes)
+            assert status == 400 and response["error"], (changes, status, response)
+        status, response = await bridge._http_request("GET", "/api/programs", b"")
+        assert status == 200 and response["2"]["record"] == cached.hex()
+        assert len(response["2"]["windows"]) == 4
+        bridge._ensure_ble_connected.assert_not_awaited()
+        read.assert_not_awaited()
+
+        for invalid in (None, fresh[:-1], bytes((1,)) + fresh[1:]):
+            read.return_value = invalid
+            assert (await post({"duration": 20}))[0] == 503
+        read.return_value = fresh
+        assert (await post({"window": 2, "minute": 20}))[0] == 400
+        bridge._write_ble_command.assert_not_awaited()
+        assert bridge.programs[2] == cached
+
+        updated = fresh[:4] + bytes((3, 7, 30)) + fresh[7:]
+        normalized = updated[:3] + bytes((0,)) + updated[4:11] + b"\xff\x00" + updated[13:15] + bytes(5)
+        read.side_effect = [fresh, normalized[:-1], normalized]
+        with patch.object(mqtt_module.asyncio, "sleep", new_callable=AsyncMock):
+            status, response = await post({"weekdays": {"monday": True}, "windows": [{"window": 1, "hour": 7}]})
+        assert status == 200 and response["program"]["record"] == normalized.hex()
+        assert response["program"]["duration_minutes"] == 15
+        assert bridge.programs[2] == normalized
+        bridge._write_ble_command.assert_awaited_once_with(mqtt_module.CHAR_COMMAND, updated, "SAVE zone 2 schedule")
+
+        cyclic = fresh[:4] + b"\x80" + fresh[5:13] + b"\x82\xc3" + fresh[15:]
+        read.side_effect = [fresh, cyclic]
+        with patch.object(mqtt_module.asyncio, "sleep", new_callable=AsyncMock):
+            assert (await post({"days": 128, "start_in": 2, "cadence": 3}))[0] == 200
+        bridge._write_ble_command.assert_awaited_with(mqtt_module.CHAR_COMMAND, cyclic, "SAVE zone 2 schedule")
+
+        weekly = cyclic[:4] + b"\x01" + cyclic[5:11] + b"\xff\x00\x80\x00" + cyclic[15:]
+        read.side_effect = [cyclic, weekly]
+        with patch.object(mqtt_module.asyncio, "sleep", new_callable=AsyncMock):
+            assert (await post({"days": 1}))[0] == 200
+        bridge._write_ble_command.assert_awaited_with(mqtt_module.CHAR_COMMAND, weekly, "SAVE zone 2 schedule")
+
+        read.side_effect = None
+        read.return_value = fresh
+        with patch.object(mqtt_module.asyncio, "sleep", new_callable=AsyncMock):
+            status, response = await post({"duration": 20})
+        assert status == 503 and "not accepted" in response["error"]
+        assert bridge.programs[2] == weekly
+        bridge._write_ble_command.return_value = False
+        assert (await post({"duration": 20}))[0] == 503
+        assert bridge.programs[2] == weekly
+
+        bridge._write_ble_command.reset_mock()
+        bridge._write_ble_command.return_value = True
+        for invalid in (fresh[:-1], bytes((1,)) + fresh[1:]):
+            await bridge._handle_mqtt_request(
+                "test/zone/2/program/set", json.dumps({"record": invalid.hex()}).encode(), "invalid"
+            )
+            assert not json.loads(bridge.mqtt.messages[-1][1])["success"]
+            client = Mock(write_gatt_char=AsyncMock())
+            try:
+                await write_schedule(client, 2, invalid)
+            except ValueError:
+                client.write_gatt_char.assert_not_awaited()
+            else:
+                raise AssertionError("invalid schedule record accepted")
+        bridge._write_ble_command.assert_not_awaited()
+        with patch.object(mqtt_module.asyncio, "sleep", new_callable=AsyncMock):
+            await bridge._handle_mqtt_request(
+                "test/zone/2/program/set", json.dumps({"record": fresh.hex()}).encode(), "valid"
+            )
+        bridge._write_ble_command.assert_awaited_once_with(mqtt_module.CHAR_COMMAND, fresh, "SAVE zone 2 schedule")
+        assert json.loads(bridge.mqtt.messages[-1][1])["success"]
+
+    client = Mock(
+        write_gatt_char=AsyncMock(),
+        read_gatt_char=AsyncMock(side_effect=[b"", fresh[:-1], bytes((1,)) + fresh[1:], fresh]),
+    )
+    with patch.object(asyncio, "sleep", new_callable=AsyncMock):
+        assert await read_schedule(client, 2, debug=True, display=False) == fresh
+    assert client.read_gatt_char.await_count == 4
 
 
 async def main():
@@ -611,6 +725,7 @@ async def main():
     await check_pending_reverts(args)
     await check_pending_reconnect(args)
     await check_pending_device_failures(args)
+    await check_schedule_api(args)
 
     print(f"MQTT command routing passed: {len(expected)} zone commands")
     print("Concurrent MQTT commands serialized: yes")

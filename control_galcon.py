@@ -352,7 +352,7 @@ async def read_schedule(client, zone: int, label_prefix="", debug=False, display
     Query zone N's 20-byte schedule record.
 
     Write 01 0N to CHAR_POLL (20900106), then read CHAR_COMMAND (20900101).
-    Reply byte0 echoes N.
+    Accept only a 20-byte reply whose byte0 echoes N.
 
     GOTCHA: zone 2's select opcode (01 02) is byte-identical to the old
     wake/info opcode some scripts sent over CHAR_COMMAND. That is unsafe
@@ -375,19 +375,20 @@ async def read_schedule(client, zone: int, label_prefix="", debug=False, display
             print(f"[{ts()}] zone {zone} schedule read failed: {exc}")
             return None
 
-        if value and value[0] == zone:
+        if is_schedule_record(value, zone):
             break
         if attempt < 3:
             if debug:
-                print(f"[{ts()}] zone {zone} read returned stale/wrong data (byte0={value[0]:#04x}), retrying...")
+                print(f"[{ts()}] zone {zone} read returned an invalid schedule, retrying...")
             await asyncio.sleep(0.3)
 
     if debug:
         print(f"[{ts()}] {label_prefix}zone {zone} schedule: {hexdump(value)}")
-    if not value or value[0] != zone:
+    if not is_schedule_record(value, zone):
         print(f"[{ts()}] {label_prefix}zone {zone} schedule read failed.")
         print(f"[{ts()}] {REPAIR_HINT}")
-    if display and len(value) >= 8 and value[0] == zone:
+        return None
+    if display:
         days = value[4]
         cyclic = bool(days & 0x80)
         active = [DAY_NAMES[b] for b in range(7) if days & (1 << b)]
@@ -509,8 +510,22 @@ def modify_schedule(
     return bytes(out)
 
 
+def is_schedule_record(record: bytes | None, zone: int) -> bool:
+    return record is not None and len(record) == 20 and 1 <= zone <= 4 and record[0] == zone
+
+
+def validate_schedule_record(record: bytes, zone: int):
+    if not 1 <= zone <= 4:
+        raise ValueError("zone must be 1-4")
+    if len(record) != 20:
+        raise ValueError("program record must contain exactly 20 bytes")
+    if record[0] != zone:
+        raise ValueError(f"program record must belong to zone {zone}")
+
+
 async def write_schedule(client, zone: int, record: bytes, debug=False):
     """Save a (modified) 20-byte schedule record back to 20900101."""
+    validate_schedule_record(record, zone)
     return await write_char(client, CHAR_COMMAND, record, f"SAVE zone {zone} schedule", debug=debug)
 
 

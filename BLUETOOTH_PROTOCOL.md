@@ -366,8 +366,8 @@ Do not encode decimal text or BCD. For example, 15:30 is `0f 1e`.
 2. Write `01 <zone>` to `20900106`.
 3. Wait about 300 ms.
 4. Read the 20-byte value from `20900101`.
-5. Accept it only if byte 0 equals the requested zone.
-6. If byte 0 is stale or wrong, repeat steps 2-5 up to four times, waiting
+5. Accept it only if it is 20 bytes and byte 0 equals the requested zone.
+6. If the length or zone is wrong, repeat steps 2-5 up to four times, waiting
    about 300 ms between attempts.
 
 Zone 2 needs particular care because selector `01 02` resembles an old unsafe

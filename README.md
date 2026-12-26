@@ -352,11 +352,14 @@ python galcon_mqtt.py --mqtt-host homeassistant.local `
 Endpoints include `GET /api/status`, `GET /api/programs`,
 `POST /api/refresh`, `POST /api/zone/<zone>/set`,
 `POST /api/zone/<zone>/program`, and device setting POST endpoints.
-`GET /api/programs` returns each zone's complete schedule, including its raw
-20-byte `record`, weekly days, all four start windows, and cyclic fields where
-applicable. The program POST accepts the same JSON changes as the MQTT
-`zone/<zone>/program/set` command and waits for the Galcon to accept and return
-the saved schedule:
+`GET /api/programs` returns the bridge's cached schedules without connecting
+to the controller. It may be empty until a refresh or successful save. The
+raw 20-byte `record` and fourth window entry remain for compatibility and
+diagnostics; the fourth entry represents controller-internal fields.
+
+The program POST accepts structured JSON edits only. It reads the current
+schedule for that zone from the controller, applies the changes, and returns
+the readback after verifying the schedule settings:
 
 ```json
 {
@@ -369,10 +372,19 @@ the saved schedule:
 }
 ```
 
-To restore or write an exact schedule record, POST a JSON object with the
-`record` field set to its 40 hexadecimal characters. The API has no
-authentication; do not expose it outside a trusted network or bind it publicly
-without a secured reverse proxy. Set `http_port` to `0` to disable it.
+Only windows 1-3 are editable. Use `windows` for a list of edits or `window`
+with `enabled`, `hour`, or `minute` for one edit. Without `window`, `hour` and
+`minute` target window 1. Include an hour when setting the time on a disabled
+window. `duration` is 0-600 minutes and `days` is a weekly mask (0-127), or
+128 for cyclic mode. Setting `days` to 128 requires `cadence` (1-63 days)
+and `start_in` (0-127 days); those fields may also be edited on an existing
+cyclic schedule. Editing `weekdays` sets weekly mode.
+
+HTTP POST does not accept `record` or restore raw bytes. The existing MQTT
+raw-record command still accepts a 20-byte record for the addressed zone.
+The API has no authentication; do not expose it outside a trusted network or
+bind it publicly without a secured reverse proxy. Set `http_port` to `0` to
+disable it.
 
 ## Build The Installer
 
